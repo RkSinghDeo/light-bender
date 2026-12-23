@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Light Bender">
+<title>Light Bender</title>
+<style>
+  * { box-sizing:border-box; }
+  html, body { min-height:100%; overflow-x:hidden; }
+  body { margin:0; background:#000; color:#eee; font:15px/1.45 system-ui,-apple-system,sans-serif;
+         display:flex; flex-direction:column; align-items:center; padding:14px 16px; min-height:100vh; }
+  .row { width:var(--w,1000px); max-width:100%; }
+  header { display:flex; align-items:flex-end; gap:8px 14px; flex-wrap:wrap; margin-bottom:12px; }
+  header > div { flex:1 1 200px; }
+  #count { color:#9a9a9a; font-size:14px; }
+  h1 { font-size:24px; line-height:1.2; margin:0; font-weight:600; }
+  nav { display:flex; gap:8px; flex-wrap:wrap; }
+  button { font:inherit; color:inherit; cursor:pointer; background:#141414; border:1px solid #333; border-radius:6px; padding:6px 13px; }
+  button:hover:not(:disabled) { background:#222; }
+  button:focus-visible { outline:2px solid #fff; outline-offset:2px; }
+  button:disabled { opacity:.4; cursor:default; }
+  #frame { position:relative; border:1px solid #2c2c2c; border-radius:6px; overflow:hidden; }
+  canvas#board { display:block; background:#000; touch-action:none; outline:none; }
+  #frame:has(canvas:focus-visible) { border-color:#777; }
+  #win { position:absolute; left:0; right:0; bottom:0; height:16%; display:flex; align-items:center; justify-content:center; gap:16px;
+         pointer-events:none; opacity:0; visibility:hidden; transition:opacity .3s; }
+  #win.on { opacity:1; visibility:visible; }
+  #win span { font-size:18px; }
+  #go { pointer-events:auto; background:#fff; color:#000; border-color:#fff; font-weight:600; padding:8px 18px; }
+  #go:hover { background:#ddd; }
+  #hintText { color:#b5b5b5; margin:10px 0; min-height:22px; text-wrap:pretty; }
+  #levels { display:grid; grid-template-columns:repeat(24,1fr); gap:4px; }
+  #levels button { padding:6px 0; min-width:0; font-variant-numeric:tabular-nums; color:#b5b5b5; }
+  #levels button.done { color:#6fe08a; }
+  #levels button.current { border-color:#fff; }
+  #more, #tools, #close { display:none; }
+  .picking #close { display:block; position:fixed; z-index:6; min-height:44px; padding:0 18px; top:max(12px,env(safe-area-inset-top)); right:max(12px,env(safe-area-inset-right)); }
+  /* fine-control buttons for touch screens */
+  .touch #tools { display:grid; grid-template-columns:repeat(6,1fr); gap:6px; width:var(--w); max-width:560px; margin:0 auto 10px; }
+  #tools button { min-height:44px; padding:0; font-size:19px; line-height:1; touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+  #tools button:active { background:#333; }
+  button { touch-action:manipulation; }
+  /* phones: everything fits on one screen, levels open in an overlay */
+  .compact { position:fixed; inset:0; min-height:0; overflow:hidden; overscroll-behavior:none; user-select:none; -webkit-user-select:none;
+             padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left)); }
+  .compact .row { width:100%; }
+  .compact header { flex-wrap:nowrap; align-items:center; margin-bottom:8px; }
+  .compact header > div { flex:1 1 0; min-width:0; }
+  .compact h1 { font-size:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .compact #count { font-size:12px; line-height:1.2; }
+  .compact nav { flex-wrap:nowrap; gap:6px; }
+  .compact nav button { min-height:44px; padding:6px 11px; }
+  .compact #prev, .compact #next { display:none; }
+  .compact #more { display:block; }
+  .compact #hintText { font-size:14px; line-height:1.35; margin:6px 0; height:38px; min-height:0; overflow:hidden; }
+  /* on a phone the Next level button takes the place of the fine controls, so the finished board stays visible */
+  .compact #win { position:fixed; z-index:2; left:8px; right:8px; bottom:0; height:auto; padding:6px 0 max(14px,env(safe-area-inset-bottom)); background:#000; }
+  .compact.side #win { left:auto; width:200px; height:118px; right:max(8px,env(safe-area-inset-right)); }
+  .compact #win span { display:none; }
+  .compact #go { min-height:50px; width:100%; max-width:420px; font-size:18px; }
+  .compact #levels { display:none; }
+  .compact.picking #levels { position:fixed; inset:0; z-index:5; background:#000; display:grid; grid-template-columns:repeat(auto-fit,minmax(60px,1fr)); gap:8px; align-content:center;
+             padding:max(20px,env(safe-area-inset-top)) 20px max(20px,env(safe-area-inset-bottom)); }
+  .compact.picking #levels button { min-height:52px; font-size:17px; }
+  /* phone held sideways: board on the left, controls on the right */
+  .compact.side { display:grid; grid-template-columns:auto minmax(0,1fr); grid-template-rows:auto 1fr auto; column-gap:12px; align-items:start; }
+  .side #frame { grid-column:1; grid-row:1 / 4; align-self:center; }
+  .side header { grid-column:2; grid-row:1; flex-wrap:wrap; }
+  .side header > div { flex-basis:100%; }
+  .side nav { flex:1; } .side nav button { flex:1; padding:6px 4px; }
+  .side #hintText { grid-column:2; grid-row:2; height:auto; }
+  .side #tools { grid-column:2; grid-row:3; width:100%; grid-template-columns:repeat(3,1fr); margin:0; }
+  @media (max-width:820px) { #levels { grid-template-columns:repeat(12,1fr); } }
+  @media (max-width:560px) { #levels { grid-template-columns:repeat(6,1fr); } #levels button { min-height:40px; } #win span { display:none; } #go { padding:4px 12px; } }
+  @media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
+</style>
+</head>
+<body>
+<header class="row">
+  <div><div id="count"></div><h1 id="title"></h1></div>
+  <nav>
+    <button id="more" aria-expanded="false">Levels</button><button id="hint">Hint</button><button id="reset">Reset</button>
+    <button id="prev">Previous</button><button id="next">Next</button>
+  </nav>
+</header>
+<div id="frame">
+  <canvas id="board" tabindex="0" aria-label="Puzzle board. Drag pieces to move them, use the round handle to rotate."></canvas>
+  <div id="win"><span>Solved</span><button id="go">Next level</button></div>
+</div>
+<div class="row" id="hintText" role="status"></div>
+<div id="tools" aria-label="Fine controls for the selected piece">
+  <button data-turn="-1" aria-label="Turn left">&#8634;</button><button data-turn="1" aria-label="Turn right">&#8635;</button>
+  <button data-dx="-1" aria-label="Nudge left">&#8592;</button><button data-dy="-1" aria-label="Nudge up">&#8593;</button>
+  <button data-dy="1" aria-label="Nudge down">&#8595;</button><button data-dx="1" aria-label="Nudge right">&#8594;</button>
+</div>
+<div class="row" id="levels"></div>
+<button id="close">Close</button>
+
+<script>
+// BEGIN CORE
+const BW = 1000, BH = 560, TRAY = 110;         // light lives in BW x BH; the tray sits below it
+const MIRROR = 140, PRISM = 120, LENS_R = 170, LENS_H = 130, GOAL_R = 16;
+const D = Math.PI / 180, EPS = 1e-6;
+const WAVES = Array.from({ length: 31 }, (_, i) => 400 + i * 10);
+const THICK = 6, FAINT = .003;     // mirror thickness, weakest ray worth following (share of its source ray)
+const DIV_R = 80, DIV_H = 90, DIV_T = 5;         // spreading lens: surface radius, height, thickness at its centre
+const BOWL_R = 260, BLOCK_W = 120, BLOCK_H = 70; // curved mirror radius, glass block size
+const DIV_X = DIV_T / 2 + DIV_R - Math.sqrt(DIV_R ** 2 - (DIV_H / 2) ** 2);
+// ---- materials, from published measurements (w is the wavelength in nm; one board unit is half a millimetre)
+const between = (rows, w, k) => {
+  let i = 1; while (i < rows.length - 1 && rows[i][0] < w) i++;
+  const [a, b] = [rows[i - 1], rows[i]], t = Math.max(0, Math.min(1, (w - a[0]) / (b[0] - a[0])));
+  return a[k] + (b[k] - a[k]) * t;
+};
+// Schott optical glass: Sellmeier coefficients B1 C1 B2 C2 B3 C3 and absorption index k x 1e8. Lenses and blocks are crown glass, prisms dense flint.
+const CROWN = { name: 'N-BK7', c: [1.03961212, .00600069867, .231792344, .0200179144, 1.01046945, 103.560653],
+  k: [[400, 1.0227], [420, .93912], [436, 1.1147], [460, 1.0286], [500, .95781], [546, .69658], [580, .92541], [620, 1.1877], [660, 1.2643], [700, .89305]] };
+const FLINT = { name: 'N-SF11', c: [1.73759695, .013188707, .313747346, .0623068142, 1.89878101, 155.23629],
+  k: [[400, 65.04], [420, 28.171], [436, 19.327], [460, 12.209], [500, 7.6618], [546, 3.8662], [580, 2.9778], [620, 3.7858], [660, 4.03], [700, 3.3676]] };
+const sellmeier = (g, w) => { const q = w * w / 1e6, c = g.c; return Math.sqrt(1 + c[0] * q / (q - c[1]) + c[2] * q / (q - c[3]) + c[4] * q / (q - c[5])); };
+// Beer-Lambert law: the share of light lost per board unit of glass
+const soak = (g, w) => 4 * Math.PI * between(g.k, w, 1) * 1e-8 / (w * 1e-9) * .0005;
+const madeOf = t => t === 'prism' ? FLINT : CROWN;
+const indexOf = (t, w) => sellmeier(madeOf(t), w);
+// Evaporated silver, complex refractive index n + ik (Johnson & Christy, 1972)
+const SILVER = [[397.4, .05, 2.07], [413.3, .05, 2.275], [430.5, .04, 2.462], [450.9, .04, 2.657], [471.4, .05, 2.869], [495.9, .05, 3.093], [520.9, .05, 3.324],
+  [548.6, .06, 3.586], [582.1, .05, 3.858], [616.8, .06, 4.152], [659.5, .05, 4.483], [704.5, .04, 4.838]];
+// Fresnel's equations for a metal: reflected share of each polarisation, c = cosine of the angle of incidence
+function metal(n, k, c) {
+  const ss = 1 - c * c, e = n * n - k * k - ss, f = 2 * n * k, m = Math.hypot(e, f), a = Math.sqrt((m + e) / 2), bb = (m - e) / 2, t = ss / c;
+  const rs = ((a - c) ** 2 + bb) / ((a + c) ** 2 + bb);
+  return [rs, rs * ((a - t) ** 2 + bb) / ((a + t) ** 2 + bb)];
+}
+// Everything that depends only on the wavelength, worked out once per ray
+let now = { w: 0 };
+const at = w => now.w === w ? now : (now = { w, nCrown: sellmeier(CROWN, w), nFlint: sellmeier(FLINT, w), aCrown: soak(CROWN, w), aFlint: soak(FLINT, w), agN: between(SILVER, w, 1), agK: between(SILVER, w, 2) });
+const band = w => w >= 600 ? 'R' : w >= 500 && w <= 580 ? 'G' : w <= 480 ? 'B' : '-';
+
+// Convex bodies are lists of half planes {nx,ny,d} (n.p <= d) and discs {cx,cy,r}.
+function bodyOf(o) {
+  if (o.body) return o.body;
+  if (o.t === 'wall') return [{ nx:1, ny:0, d:o.x + o.w }, { nx:-1, ny:0, d:-o.x }, { nx:0, ny:1, d:o.y + o.h }, { nx:0, ny:-1, d:-o.y }];
+  const a = o.a * D;
+  if (o.t === 'mirror' || o.t === 'block' || o.t === 'spread') {
+    const [w, h] = o.t === 'mirror' ? [MIRROR, THICK] : o.t === 'block' ? [BLOCK_W, BLOCK_H] : [DIV_X * 2, DIV_H];
+    return [[w / 2, a], [w / 2, a + Math.PI], [h / 2, a + Math.PI / 2], [h / 2, a - Math.PI / 2]].map(([h, k], i) => {
+    const nx = Math.cos(k), ny = Math.sin(k);
+    return { nx, ny, d: nx * o.x + ny * o.y + h, end: i < 2 };
+    });
+  }
+  if (o.t === 'prism') return [-90, 30, 150].map(k => {
+    const nx = Math.cos(a + (k + 180) * D), ny = Math.sin(a + (k + 180) * D);
+    return { nx, ny, d: nx * o.x + ny * o.y + PRISM / (2 * Math.sqrt(3)) };
+  });
+  const off = Math.sqrt(LENS_R ** 2 - (LENS_H / 2) ** 2);
+  return [1, -1].map(s => ({ cx: o.x + s * off * Math.cos(a), cy: o.y + s * off * Math.sin(a), r: LENS_R }));
+}
+function hitBody(parts, x, y, dx, dy) {
+  let t0 = -Infinity, t1 = Infinity, n0, n1, p0;
+  for (const p of parts) {
+    let a, b, na, nb;
+    if (p.r) {
+      const ox = x - p.cx, oy = y - p.cy, q = ox * dx + oy * dy, disc = q * q - (ox * ox + oy * oy - p.r * p.r);
+      if (disc <= 0) return null;
+      const s = Math.sqrt(disc); a = -q - s; b = -q + s;
+      na = [(ox + dx * a) / p.r, (oy + dy * a) / p.r]; nb = [(ox + dx * b) / p.r, (oy + dy * b) / p.r];
+    } else {
+      const den = p.nx * dx + p.ny * dy, num = p.d - p.nx * x - p.ny * y;
+      if (Math.abs(den) < 1e-12) { if (num < 0) return null; continue; }
+      a = -Infinity; b = Infinity; na = nb = [p.nx, p.ny];
+      if (den > 0) b = num / den; else a = num / den;
+    }
+    if (a > t0) { t0 = a; n0 = na; p0 = p; }
+    if (b < t1) { t1 = b; n1 = nb; }
+  }
+  if (t0 >= t1 - EPS || t1 < 1e-4) return null;
+  return t0 > 1e-4 ? { t: t0, n: n0, enter: true, end: p0.end } : { t: t1, n: n1, enter: false };
+}
+function hitSegment(o, x, y, dx, dy) {
+  const ux = Math.cos(o.a * D), uy = Math.sin(o.a * D), den = dx * uy - dy * ux;
+  if (Math.abs(den) < 1e-9) return null;
+  const rx = o.x - x, ry = o.y - y, t = (rx * uy - ry * ux) / den, s = (rx * dy - ry * dx) / den;
+  return t > 1e-4 && Math.abs(s) <= MIRROR / 2 ? { t, n: [-uy, ux] } : null;
+}
+// Curved mirror: an arc of a circle. The hollow side focuses light at half the radius.
+function hitArc(o, x, y, dx, dy) {
+  const ax = -Math.sin(o.a * D), ay = Math.cos(o.a * D), cx = o.x - ax * BOWL_R, cy = o.y - ay * BOWL_R;
+  const ox = x - cx, oy = y - cy, q = ox * dx + oy * dy, disc = q * q - (ox * ox + oy * oy - BOWL_R ** 2);
+  if (disc <= 0) return null;
+  for (const t of [-q - Math.sqrt(disc), -q + Math.sqrt(disc)]) {
+    const nx = (ox + dx * t) / BOWL_R, ny = (oy + dy * t) / BOWL_R;
+    if (t > 1e-4 && nx * ax + ny * ay > Math.sqrt(1 - (MIRROR / 2 / BOWL_R) ** 2)) return { t, n: [nx, ny], enter: true };
+  }
+  return null;
+}
+// Spreading lens: a slab with a round hollow scooped out of each side.
+const hollows = o => [1, -1].map(s => ({ cx: o.x + s * (DIV_T / 2 + DIV_R) * Math.cos(o.a * D), cy: o.y + s * (DIV_T / 2 + DIV_R) * Math.sin(o.a * D), r: DIV_R }));
+function hitSpread(o, x, y, dx, dy) {
+  const at = [];
+  for (const p of o.body) { const den = p.nx * dx + p.ny * dy; if (Math.abs(den) > 1e-9) at.push({ t: (p.d - p.nx * x - p.ny * y) / den, n: [p.nx, p.ny] }); }
+  for (const p of o.cut) {
+    const ox = x - p.cx, oy = y - p.cy, q = ox * dx + oy * dy, disc = q * q - (ox * ox + oy * oy - p.r * p.r);
+    if (disc > 0) for (const t of [-q - Math.sqrt(disc), -q + Math.sqrt(disc)]) at.push({ t, n: [(ox + dx * t) / p.r, (oy + dy * t) / p.r] });
+  }
+  at.sort((a, b) => a.t - b.t);
+  for (const h of at) if (h.t > 1e-3 && within(o, x + dx * (h.t - 5e-4), y + dy * (h.t - 5e-4)) !== within(o, x + dx * (h.t + 5e-4), y + dy * (h.t + 5e-4))) return h;
+  return null;
+}
+// Every piece fits inside a circle of radius 76, so most rays can be ruled out cheaply.
+const strike = (o, x, y, dx, dy) => o.t !== 'wall' && Math.abs((o.x - x) * dy - (o.y - y) * dx) > 76 ? null
+  : ['splitter', 'filter', 'grating'].includes(o.t) ? hitSegment(o, x, y, dx, dy) : o.t === 'bowl' ? hitArc(o, x, y, dx, dy)
+  : o.t === 'spread' ? hitSpread(o, x, y, dx, dy) : hitBody(o.body, x, y, dx, dy);
+// Coloured glass absorbs the rest of the spectrum, with soft edges. Slanted light crosses more of it, and both faces reflect about 4%.
+const edge = (w, m, s) => 1 / (1 + Math.exp((m - w) / s));
+const tint = (f, w) => .97 * (f === 'R' ? edge(w, 592, 3.5) : f === 'G' ? edge(w, 500, 3.5) * edge(-w, -580, 3.5) : edge(-w, -485, 3.5));
+const throughFilter = (f, w, c) => .918 * tint(f, w) ** (1 / Math.sqrt(1 - (1 - c * c) / 2.31));
+// Diffraction grating, 1000 lines per millimetre. Share of the light in each order; the remaining 10% is lost to scatter.
+const LINES = 1e-3, ORDERS = [[0, .2], [1, .35], [-1, .35]];      // lines per nm
+
+function hitGoal(g, x, y, dx, dy) {
+  const ox = x - g.x, oy = y - g.y, r = g.r || GOAL_R, q = ox * dx + oy * dy, disc = q * q - (ox * ox + oy * oy - r * r);
+  if (disc <= 0) return null;
+  const t = -q - Math.sqrt(disc);
+  return t > 1e-4 ? { t } : null;
+}
+
+const inside = (parts, x, y) => parts.every(p => p.r ? (x - p.cx) ** 2 + (y - p.cy) ** 2 < p.r * p.r : p.nx * x + p.ny * y < p.d);
+const within = (o, x, y) => inside(o.body, x, y) && !(o.cut && o.cut.some(c => (x - c.cx) ** 2 + (y - c.cy) ** 2 < c.r * c.r));
+function makeScene(level, pieces) {
+  const objs = [...(level.walls || []).map(w => ({ t:'wall', ...w })), ...pieces].map(o => ['splitter', 'filter', 'grating', 'bowl'].includes(o.t) ? o : { ...o, body: bodyOf(o), cut: o.t === 'spread' ? hollows(o) : null });
+  return { objs, glass: objs.filter(o => ['prism', 'lens', 'spread', 'block'].includes(o.t)), goals: level.goals };
+}
+// Refractive index at a point. Where pieces of glass overlap they act as one block, of the denser kind.
+function indexAt(glass, x, y, w) {
+  let n = 1; const m = at(w);
+  for (const g of glass) if (within(g, x, y)) { if (g.t === 'prism') return m.nFlint; n = m.nCrown; }
+  return n;
+}
+// Follows one ray and everything it splits into. The two polarisations of light, s and p, are carried separately,
+// because glass reflects them differently (at Brewster's angle the p part does not reflect at all).
+// onSeg(x1, y1, x2, y2, power, leftTheBoard) gets each straight piece; onGoal(index, power) gets light that lands on a target.
+function shoot(scene, x0, y0, dx0, dy0, w, p0, onSeg, onGoal) {
+  const { objs, glass, goals } = scene, stack = [[x0, y0, dx0, dy0, p0 / 2, p0 / 2]], faint = p0 * FAINT;
+  let budget = 160;
+  while (stack.length) {
+    let [x, y, dx, dy, s, p] = stack.pop();
+    while (budget-- > 0) {
+      const edge = Math.max(0, Math.min(dx > 0 ? (BW - x) / dx : dx < 0 ? -x / dx : Infinity, dy > 0 ? (BH - y) / dy : dy < 0 ? -y / dy : Infinity));
+      let t = edge, hit = null, ob = null, goal = -1;
+      for (const o of objs) {
+        const h = strike(o, x, y, dx, dy);
+        if (h && h.t < t) { t = h.t; hit = h; ob = o; }
+      }
+      for (let k = 0; k < goals.length; k++) {
+        const h = hitGoal(goals[k], x, y, dx, dy);
+        if (h && h.t < t) { t = h.t; goal = k; }
+      }
+      const px = x, py = y;
+      if (glass.length && t > .1) { const n = indexAt(glass, x + dx * t / 2, y + dy * t / 2, w); if (n > 1) { const a = Math.exp(-(n === now.nFlint ? now.aFlint : now.aCrown) * t); s *= a; p *= a; } }
+      x += dx * t; y += dy * t;
+      onSeg(px, py, x, y, s + p, goal < 0 && !ob);
+      if (goal >= 0) { onGoal(goal, s + p); break; }
+      if (!ob || ob.t === 'wall') break;
+      let [nx, ny] = hit.n, c = dx * nx + dy * ny;
+      const bx = dx - 2 * c * nx, by = dy - 2 * c * ny;
+      if (ob.t === 'filter') { const k = throughFilter(ob.c, w, Math.abs(c)); s *= k; p *= k; }
+      else if (ob.t === 'grating') {
+        // grating equation: sin(out) = sin(in) + order x wavelength / spacing, measured along the lines' surface
+        if (c < 0) { nx = -nx; ny = -ny; }
+        const tx = -ny, ty = nx, sin = dx * tx + dy * ty, s0 = s, p0 = p; let first = true;
+        s = p = 0;
+        for (const [m, share] of ORDERS) {
+          const q = sin + m * w * LINES;
+          if (Math.abs(q) >= 1) continue;                 // this order cannot leave the grating
+          const f = Math.sqrt(1 - q * q), ox = tx * q + nx * f, oy = ty * q + ny * f;
+          if (first) { first = false; s = s0 * share; p = p0 * share; dx = ox; dy = oy; } else stack.push([x, y, ox, oy, s0 * share, p0 * share]);
+        }
+      }
+      else if (ob.t === 'mirror' || ob.t === 'bowl') {
+        if (!hit.enter || hit.end) break;                 // the narrow ends are not silvered
+        const m = at(w), [rs, rp] = metal(m.agN, m.agK, Math.max(1e-4, Math.abs(c)));
+        dx = bx; dy = by; s *= rs; p *= rp;
+      } else if (ob.t === 'splitter') {
+        s /= 2; p /= 2; stack.push([x, y, bx, by, s, p]);
+      } else {
+        if (c > 0) { nx = -nx; ny = -ny; } else c = -c;   // normal now faces the incoming light
+        const n1 = indexAt(glass, x + nx * .01, y + ny * .01, w), n2 = indexAt(glass, x - nx * .01, y - ny * .01, w);
+        if (n1 === n2) continue;                          // seam between touching glass
+        const e = n1 / n2, k = 1 - e * e * (1 - c * c);
+        if (k <= 0) { dx = bx; dy = by; }                 // total internal reflection
+        else {
+          // Fresnel equations: how much of each polarisation bounces off, the rest goes through
+          const q = Math.sqrt(k), rs = ((n1 * c - n2 * q) / (n1 * c + n2 * q)) ** 2, rp = ((n1 * q - n2 * c) / (n1 * q + n2 * c)) ** 2;
+          if (s * rs + p * rp > faint) stack.push([x, y, bx, by, s * rs, p * rp]);
+          s *= 1 - rs; p *= 1 - rp;
+          const m = e * c - q; dx = e * dx + m * nx; dy = e * dy + m * ny;
+        }
+      }
+      if (s + p < faint) break;
+      const l = Math.hypot(dx, dy); dx /= l; dy /= l;
+    }
+  }
+}
+// Beam brightness across its width: u runs from -1 to 1, with soft edges.
+const profile = (u, wide) => { const t = Math.min(1, (1 - Math.abs(u)) / (wide ? .15 : .8)); return t * t * (3 - 2 * t); };
+
+function trace(level, pieces) {
+  const scene = makeScene(level, pieces), segs = [], got = level.goals.map(() => ({ R:0, G:0, B:0, '-':0 }));
+  const s = level.src, rays = s.w ? 15 : 7, width = s.w || 8, dx = Math.cos(s.a * D), dy = Math.sin(s.a * D);
+  const us = Array.from({ length: rays }, (_, i) => (2 * i + 1) / rays - 1), total = us.reduce((a, u) => a + profile(u, s.w), 0) * WAVES.length;
+  for (const w of WAVES) for (const u of us) {
+    const o = u * width / 2;
+    shoot(scene, s.x - dy * o, s.y + dx * o, dx, dy, w, profile(u, s.w) / total,
+      (x1, y1, x2, y2, p, out) => segs.push({ x1, y1, x2, y2, p, w, out }), (k, p) => { got[k][band(w)] += p; });
+  }
+  const fill = level.goals.map((g, k) => {
+    const e = got[k], total = e.R + e.G + e.B + e['-'];
+    if (!total) return 0;
+    if (g.c === 'W') return Math.min(e.R, e.G, e.B) / total < .15 ? 0 : Math.min(1, total / g.need);
+    return e[g.c] / total < .6 ? 0 : Math.min(1, e[g.c] / g.need);
+  });
+  return { segs, got, fill, won: fill.every(f => f >= 1 - 1e-6) };
+}
+// Where pieces wait in the tray. With many pieces, the flat ones are stacked three to a column.
+function startPieces(level) {
+  const flatten = ['lens', 'spread'], tall = ['prism', 'block'], cols = [];
+  for (const p of level.sol) {
+    const last = cols[cols.length - 1];
+    if (level.sol.length > 5 && !tall.includes(p.t) && last && last.length < 3 && !tall.includes(last[0].t)) last.push(p); else cols.push([p]);
+  }
+  return cols.flatMap((col, i) => col.map((p, k) => ({ ...p, x: BW * (i + 1) / (cols.length + 1), y: BH + TRAY / 2 + (p.t === 'prism' ? 12 : 0) + (k - (col.length - 1) / 2) * 34, a: flatten.includes(p.t) ? 90 : 0 })));
+}
+
+// ---- solid pieces: every object is a convex polygon, and nothing may overlap
+const srcHeight = src => Math.max(34, (src.w || 0) + 16);
+function outline(o) {
+  let pts, a = (o.a || 0) * D;
+  const ring = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+  if (o.t === 'wall') return [[o.x, o.y], [o.x + o.w, o.y], [o.x + o.w, o.y + o.h], [o.x, o.y + o.h]];
+  if (o.t === 'goal') return ring(16, i => [o.x + ((o.r || GOAL_R) + 6) * Math.cos(i * Math.PI / 8), o.y + ((o.r || GOAL_R) + 6) * Math.sin(i * Math.PI / 8)]);
+  if (o.t === 'src') { const h = srcHeight(o) / 2; pts = [[-44, -h], [0, -h], [0, h], [-44, h]]; }
+  else if (o.t === 'prism') pts = [-90, 30, 150].map(k => [PRISM / Math.sqrt(3) * Math.cos(k * D), PRISM / Math.sqrt(3) * Math.sin(k * D)]);
+  else if (o.t === 'lens') {
+    const h = Math.asin(LENS_H / 2 / LENS_R), off = LENS_R * Math.cos(h);
+    pts = [...ring(7, i => -h + i * h / 3).map(k => [LENS_R * Math.cos(k) - off, LENS_R * Math.sin(k)]), ...ring(5, i => h - (i + 1) * h / 3).map(k => [off - LENS_R * Math.cos(k), LENS_R * Math.sin(k)])];
+  } else if (o.t === 'bowl') pts = ring(9, i => (i / 4 - 1) * Math.asin(MIRROR / 2 / BOWL_R)).map(k => [BOWL_R * Math.sin(k), BOWL_R * (Math.cos(k) - 1)]);
+  else if (o.t === 'block' || o.t === 'spread') { const [w, h] = o.t === 'block' ? [BLOCK_W / 2, BLOCK_H / 2] : [DIV_X, DIV_H / 2]; pts = [[-w, -h], [w, -h], [w, h], [-w, h]]; }
+  else pts = [[-MIRROR / 2, -THICK / 2], [MIRROR / 2, -THICK / 2], [MIRROR / 2, THICK / 2], [-MIRROR / 2, THICK / 2]];
+  return pts.map(([x, y]) => [o.x + x * Math.cos(a) - y * Math.sin(a), o.y + x * Math.sin(a) + y * Math.cos(a)]);
+}
+// Shortest push that moves polygon A clear of B, or null when they are apart (separating axis theorem).
+function pushOut(A, B) {
+  let best = null;
+  for (const P of [A, B]) for (let i = 0; i < P.length; i++) {
+    const [x1, y1] = P[i], [x2, y2] = P[(i + 1) % P.length], l = Math.hypot(x2 - x1, y2 - y1), nx = (y2 - y1) / l, ny = (x1 - x2) / l;
+    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+    for (const [x, y] of A) { const d = x * nx + y * ny; a0 = Math.min(a0, d); a1 = Math.max(a1, d); }
+    for (const [x, y] of B) { const d = x * nx + y * ny; b0 = Math.min(b0, d); b1 = Math.max(b1, d); }
+    const fwd = b1 - a0, back = a1 - b0;
+    if (fwd <= .01 || back <= .01) return null;
+    const m = fwd < back ? fwd : -back;
+    if (!best || Math.abs(m) < Math.abs(best.m)) best = { m, x: nx * m, y: ny * m };
+  }
+  return best;
+}
+const obstacles = (level, pieces, skip) => [
+  ...(level.walls || []).map(w => outline({ t:'wall', ...w })), ...level.goals.map(g => outline({ ...g, t:'goal' })),
+  outline({ ...level.src, t:'src' }), ...pieces.filter(q => q !== skip).map(outline)];
+// Slides a piece out of anything it overlaps. Returns false if there is no room for it there.
+function settle(level, pieces, p) {
+  const obs = obstacles(level, pieces, p);
+  for (let i = 0; i < 14; i++) {
+    let moved = false;
+    for (const o of obs) { const m = pushOut(outline(p), o); if (m) { p.x += m.x * 1.001; p.y += m.y * 1.001; moved = true; } }
+    if (!moved) return true;
+  }
+  return false;
+}
+
+const LEVELS = /*LEVELS*/[
+  {"name":"First light","tip":"Drag the mirror from the tray into the beam. Turn it with the round handle, the scroll wheel, or Q and E.","src":{"x":140,"y":60,"a":90},"goals":[{"x":880,"y":400,"c":"W","need":0.865}],"walls":[],"sol":[{"t":"mirror","x":137.9,"y":402.1,"a":45}]},
+  {"name":"Skew","tip":"Light leaves a mirror at the same angle it arrived. Hold Shift with Q, E or scroll for fine turns.","src":{"x":60,"y":500,"a":-30},"goals":[{"x":900,"y":470,"c":"W","need":0.864}],"walls":[{"x":620,"y":430,"w":20,"h":130},{"x":620,"y":0,"w":20,"h":260}],"sol":[{"t":"mirror","x":406.1,"y":297,"a":-5.5}]},
+  {"name":"Between the posts","tip":"Two bounces, and only one way through.","src":{"x":60,"y":90,"a":0},"goals":[{"x":930,"y":170,"c":"W","need":0.85}],"walls":[{"x":330,"y":0,"w":20,"h":230},{"x":650,"y":0,"w":20,"h":250},{"x":650,"y":420,"w":20,"h":140}],"sol":[{"t":"mirror","x":221.6,"y":87.4,"a":31.7},{"t":"mirror","x":419.2,"y":492.9,"a":15.7}]},
+  {"name":"Half and half","tip":"A splitter lets half the light through and reflects the rest.","src":{"x":500,"y":60,"a":90},"goals":[{"x":930,"y":250,"c":"W","need":0.44},{"x":80,"y":470,"c":"W","need":0.433}],"walls":[{"x":700,"y":330,"w":20,"h":230},{"x":240,"y":160,"w":20,"h":220}],"sol":[{"t":"splitter","x":500,"y":250,"a":45},{"t":"mirror","x":502.1,"y":472.1,"a":-45}]},
+  {"name":"Burning glass","tip":"A lens brings a wide beam to a point. Rays near its rim focus a little early, as in real glass.","src":{"x":60,"y":280,"a":0,"w":100},"goals":[{"x":540.3,"y":280,"c":"W","need":0.804}],"walls":[{"x":498.3,"y":0,"w":12,"h":264},{"x":498.3,"y":296,"w":12,"h":264}],"sol":[{"t":"lens","x":345,"y":280,"a":0}]},
+  {"name":"Pinhole","tip":"Focus the light through the gap, then straighten it with a second lens.","src":{"x":60,"y":110,"a":20,"w":80},"goals":[{"x":905.7,"y":417.8,"c":"W","need":0.735,"r":46}],"walls":[{"x":460,"y":0,"w":16,"h":238.5},{"x":460,"y":278.5,"w":16,"h":281.5}],"sol":[{"t":"lens","x":313.7,"y":202.3,"a":20},{"t":"lens","x":622.3,"y":314.6,"a":20}]},
+  {"name":"Rainbow","tip":"Glass slows blue light more than red, so a prism bends it further. Coloured targets only accept their own colour.","src":{"x":60,"y":490,"a":0},"goals":[{"x":416.2,"y":153,"c":"R","need":0.178,"r":14},{"x":398.5,"y":60,"c":"B","need":0.06}],"walls":[],"sol":[{"t":"prism","x":250,"y":475,"a":31}]},
+  {"name":"Fine lines","tip":"A grating has a thousand lines per millimetre. It fans light out to both sides, and here red bends more than blue.","src":{"x":60,"y":280,"a":0},"goals":[{"x":930,"y":280,"c":"W","need":0.176},{"x":565.8,"y":507.7,"c":"R","need":0.055},{"x":731,"y":68.7,"c":"B","need":0.046}],"walls":[],"sol":[{"t":"grating","x":300,"y":280,"a":90}]},
+  {"name":"Ghost image","tip":"Clear glass reflects about four percent of the light. That faint copy is enough for one of these targets.","src":{"x":60,"y":430,"a":0},"goals":[{"x":930,"y":450,"c":"W","need":0.791},{"x":318.7,"y":114.9,"c":"W","need":0.043}],"walls":[{"x":640,"y":0,"w":20,"h":437},{"x":640,"y":463,"w":20,"h":97}],"sol":[{"t":"block","x":420,"y":430,"a":130}]},
+  {"name":"Three roads","tip":"Two splitters make three beams. The first target needs the most light.","src":{"x":60,"y":90,"a":0},"goals":[{"x":930,"y":90,"c":"W","need":0.44},{"x":930,"y":320,"c":"W","need":0.22},{"x":930,"y":490,"c":"W","need":0.216}],"walls":[{"x":640,"y":170,"w":20,"h":90},{"x":640,"y":390,"w":20,"h":50}],"sol":[{"t":"splitter","x":300,"y":90,"a":30.3},{"t":"splitter","x":430,"y":320,"a":30.3},{"t":"mirror","x":524.6,"y":492.6,"a":30.3}]},
+  {"name":"Catch and throw","tip":"Pick one colour out of the fan and send it on.","src":{"x":60,"y":250,"a":0},"goals":[{"x":627.1,"y":65.1,"c":"B","need":0.053},{"x":900,"y":330,"c":"G","need":0.027}],"walls":[{"x":700,"y":170,"w":20,"h":130},{"x":700,"y":440,"w":20,"h":120}],"sol":[{"t":"grating","x":250,"y":250,"a":90},{"t":"mirror","x":501.9,"y":415,"a":10.5}]},
+  {"name":"Everything at once","tip":"White, red and blue, all from one beam.","src":{"x":60,"y":90,"a":0},"goals":[{"x":930,"y":500,"c":"W","need":0.45},{"x":673.8,"y":350.2,"c":"R","need":0.025},{"x":900,"y":170,"c":"B","need":0.019}],"walls":[{"x":420,"y":360,"w":20,"h":90}],"sol":[{"t":"splitter","x":200,"y":90,"a":45},{"t":"mirror","x":197.9,"y":502.1,"a":45},{"t":"grating","x":370,"y":90,"a":90},{"t":"mirror","x":765.4,"y":286.7,"a":-7}]},
+  {"name":"Stained glass","tip":"A filter lets one colour through and soaks up the rest.","src":{"x":60,"y":70,"a":30},"goals":[{"x":860,"y":90,"c":"R","need":0.11},{"x":170,"y":490,"c":"G","need":0.078}],"walls":[{"x":300,"y":330,"w":20,"h":90}],"sol":[{"t":"splitter","x":319.8,"y":220,"a":8.2},{"t":"mirror","x":591.3,"y":375.4,"a":97.3},{"t":"filter","x":572.6,"y":159.2,"a":76.5,"c":"R"},{"t":"filter","x":376.1,"y":433.3,"a":254.6,"c":"G"}]},
+  {"name":"Chicane","tip":"A tilted glass block shifts a beam sideways without turning it.","src":{"x":60,"y":200,"a":0},"goals":[{"x":930,"y":200,"c":"W","need":0.695}],"walls":[{"x":390,"y":0,"w":20,"h":214.7},{"x":390,"y":236.7,"w":20,"h":323.3},{"x":740,"y":0,"w":20,"h":189},{"x":740,"y":211,"w":20,"h":349}],"sol":[{"t":"block","x":230,"y":200,"a":-42},{"t":"block","x":560,"y":225.7,"a":42}]},
+  {"name":"Echo","tip":"The hollow side of a curved mirror focuses light at half its radius. A second one can straighten it again.","src":{"x":60,"y":440,"a":0,"w":80},"goals":[{"x":920,"y":297.8,"c":"W","need":0.851,"r":46}],"walls":[{"x":300,"y":0,"w":20,"h":340},{"x":700,"y":0,"w":20,"h":190}],"sol":[{"t":"bowl","x":780,"y":440,"a":287.5},{"t":"bowl","x":576.9,"y":297.8,"a":107.5}]},
+  {"name":"Long corridor","tip":"A focusing lens followed by a spreading lens makes a beam narrower.","src":{"x":60,"y":110,"a":0,"w":100},"goals":[{"x":784.6,"y":387,"c":"W","need":0.658,"r":40}],"walls":[{"x":530,"y":0,"w":20,"h":155.9},{"x":530,"y":235.9,"w":20,"h":324.1},{"x":650,"y":0,"w":20,"h":249.7},{"x":650,"y":329.7,"w":20,"h":230.3}],"sol":[{"t":"lens","x":190,"y":110,"a":0},{"t":"spread","x":277,"y":110,"a":0},{"t":"mirror","x":431,"y":107.2,"a":19}]},
+  {"name":"The maze","tip":"Five mirrors. Plan the whole route before you start.","src":{"x":60,"y":80,"a":0},"goals":[{"x":880,"y":470,"c":"W","need":0.808,"r":22}],"walls":[{"x":300,"y":0,"w":20,"h":400},{"x":600,"y":160,"w":20,"h":400}],"sol":[{"t":"mirror","x":182.1,"y":77.9,"a":45},{"t":"mirror","x":177.9,"y":482.1,"a":45},{"t":"mirror","x":462.1,"y":482.1,"a":-45},{"t":"mirror","x":457.9,"y":77.9,"a":-45},{"t":"mirror","x":882.1,"y":77.9,"a":45}]},
+  {"name":"Primary colours","tip":"One white beam, three filters, three targets.","src":{"x":60,"y":90,"a":0},"goals":[{"x":930,"y":90,"c":"B","need":0.044},{"x":440,"y":500,"c":"R","need":0.108},{"x":880,"y":390,"c":"G","need":0.039}],"walls":[{"x":380,"y":150,"w":20,"h":260},{"x":700,"y":160,"w":20,"h":150}],"sol":[{"t":"splitter","x":240,"y":90,"a":45},{"t":"splitter","x":540,"y":90,"a":45},{"t":"mirror","x":237.9,"y":502.1,"a":45},{"t":"mirror","x":537.9,"y":392.1,"a":45},{"t":"filter","x":240,"y":280,"a":0,"c":"R"},{"t":"filter","x":540,"y":240,"a":0,"c":"G"},{"t":"filter","x":760,"y":90,"a":90,"c":"B"}]},
+  {"name":"Reunion","tip":"A lens can gather a rainbow back into white light.","src":{"x":60,"y":330,"a":-48},"goals":[{"x":788.2,"y":395.2,"c":"W","need":0.502}],"walls":[{"x":620,"y":0,"w":20,"h":230},{"x":380,"y":400,"w":20,"h":160}],"sol":[{"t":"prism","x":198.3,"y":198.8,"a":-19},{"t":"lens","x":553.9,"y":307.9,"a":20.4}]},
+  {"name":"Two rooms","tip":"Squeeze the beam into the next room, straighten it, then share it.","src":{"x":60,"y":170,"a":0,"w":80},"goals":[{"x":935,"y":170,"c":"W","need":0.368,"r":46},{"x":590,"y":430,"c":"W","need":0.361,"r":46}],"walls":[{"x":490,"y":0,"w":20,"h":154},{"x":490,"y":186,"w":20,"h":374}],"sol":[{"t":"lens","x":328,"y":170,"a":0},{"t":"lens","x":672,"y":170,"a":0},{"t":"splitter","x":800,"y":170,"a":45},{"t":"mirror","x":802.1,"y":432.1,"a":-45}]},
+  {"name":"Return to white","tip":"Like Reunion, but with a curved mirror.","src":{"x":60,"y":430,"a":-48},"goals":[{"x":385.4,"y":223.6,"c":"W","need":0.545}],"walls":[{"x":335,"y":140,"w":14,"h":150},{"x":600,"y":120,"w":20,"h":160}],"sol":[{"t":"prism","x":198.3,"y":298.8,"a":-19},{"t":"bowl","x":516.4,"y":394,"a":-53.6}]},
+  {"name":"Through the floor","tip":"Focus the beam through the gap, straighten it, then send it to the far side.","src":{"x":60,"y":100,"a":0,"w":70},"goals":[{"x":860,"y":390.6,"c":"W","need":0.78,"r":50}],"walls":[{"x":0,"y":170.5,"w":581.7,"h":16},{"x":633.7,"y":170.5,"w":366.3,"h":16}],"sol":[{"t":"bowl","x":700,"y":100,"a":-110},{"t":"lens","x":475.9,"y":289.1,"a":140},{"t":"mirror","x":352.1,"y":391.6,"a":70}]},
+  {"name":"Green and white","tip":"One target wants a single colour. The other wants all of them back.","src":{"x":60,"y":380,"a":-48},"goals":[{"x":913.6,"y":391.5,"c":"W","need":0.251},{"x":640,"y":510,"c":"G","need":0.078}],"walls":[{"x":330,"y":300,"w":20,"h":140},{"x":700,"y":0,"w":20,"h":240}],"sol":[{"t":"splitter","x":133.6,"y":298.3,"a":21},{"t":"prism","x":265.2,"y":174.5,"a":-19},{"t":"lens","x":611.5,"y":280.1,"a":20.4},{"t":"mirror","x":131.5,"y":512.1,"a":45},{"t":"filter","x":420,"y":510,"a":90,"c":"G"}]},
+  {"name":"Grand finale","tip":"Eight pieces, three gaps, three colours.","src":{"x":60,"y":90,"a":0,"w":100},"goals":[{"x":860,"y":90,"c":"R","need":0.08,"r":38},{"x":860,"y":270,"c":"G","need":0.029,"r":38},{"x":860,"y":470,"c":"B","need":0.031,"r":38}],"walls":[{"x":480,"y":0,"w":20,"h":64},{"x":480,"y":116,"w":20,"h":128},{"x":480,"y":296,"w":20,"h":148},{"x":480,"y":496,"w":20,"h":64}],"sol":[{"t":"lens","x":170,"y":90,"a":0},{"t":"spread","x":257,"y":90,"a":0},{"t":"splitter","x":400,"y":90,"a":45},{"t":"splitter","x":400,"y":270,"a":45},{"t":"mirror","x":397.9,"y":472.1,"a":45},{"t":"filter","x":650,"y":90,"a":90,"c":"R"},{"t":"filter","x":650,"y":270,"a":90,"c":"G"},{"t":"filter","x":650,"y":470,"a":90,"c":"B"}]}
+]/*END LEVELS*/;
+// END CORE
+
+const $ = id => document.getElementById(id), cv = $('board'), ctx = cv.getContext('2d');
+const GOAL_COLOR = { W:'#fff6e2', R:'#ff5140', G:'#52e274', B:'#6f95ff' };
+// Colour of a wavelength: the eye's response (CIE 1931, fit by Wyman, Sloan & Shirley 2013) turned into screen red, green and blue.
+// Pure spectral colours are more vivid than a screen can show, so some values are negative; they are added up as they are and only cut off
+// at the end. That way mixtures, such as a rainbow gathered back into white, come out right.
+const lobe = (w, m, l, r) => Math.exp(-.5 * ((w - m) * (w < m ? l : r)) ** 2);
+const rawRGB = w => {
+  const X = .362 * lobe(w, 442, .0624, .0374) + 1.056 * lobe(w, 599.8, .0264, .0323) - .065 * lobe(w, 501.1, .049, .0382);
+  const Y = .821 * lobe(w, 568.8, .0213, .0247) + .286 * lobe(w, 530.9, .0613, .0322), Z = 1.217 * lobe(w, 437, .0845, .0278) + .681 * lobe(w, 459, .0385, .0725);
+  return [3.2406255 * X - 1.537208 * Y - .4986286 * Z, -.9689307 * X + 1.8757561 * Y + .0415175 * Z, .0557101 * X - .2040211 * Y + 1.0569959 * Z];
+};
+const SPECTRUM = Array.from({ length: 301 }, (_, i) => rawRGB(400 + i)), WHITE = [0, 1, 2].map(k => SPECTRUM.reduce((s, c) => s + c[k], 0) / 301);
+SPECTRUM.forEach(c => c.forEach((v, k) => { c[k] = v / WHITE[k]; }));
+const waveRGB = w => SPECTRUM[Math.max(0, Math.min(300, Math.round(w - 400)))];
+
+// Light renderer. Thousands of random rays are added up in a floating point buffer, then developed like a photograph.
+// The picture keeps refining for a moment whenever nothing is moving. Returns null without WebGL2 float support.
+const EXPOSURE = s => s.w ? .62 : 5;      // wide beams end up focused, so they start dimmer
+const light = (() => {
+  const c = document.createElement('canvas'), gl = c.getContext('webgl2', { alpha: false, antialias: false });
+  // many phones only support half-precision buffers: those collect fewer rays before the picture is finished
+  if (!gl) return null;
+  const full = gl.getExtension('EXT_color_buffer_float'), half = gl.getExtension('EXT_color_buffer_half_float');
+  if (!full && !half) return null;
+  const deep = !!(full && gl.getExtension('EXT_float_blend')), MAX = 60000, LIMIT = deep ? 400000 : 12000;
+  const program = (v, f) => {
+    const p = gl.createProgram();
+    [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]].forEach(([t, src]) => {
+      const sh = gl.createShader(t); gl.shaderSource(sh, '#version 300 es\nprecision highp float;\n' + src); gl.compileShader(sh); gl.attachShader(p, sh);
+    });
+    gl.linkProgram(p); return gl.getProgramParameter(p, gl.LINK_STATUS) ? p : null;
+  };
+  const lines = program(`layout(location=0) in vec2 a; layout(location=1) in vec3 b; out vec3 v;
+    void main(){ v=b; gl_Position=vec4(a.x/${BW}.*2.-1., 1.-a.y/${BH}.*2., 0., 1.); }`, 'in vec3 v; out vec4 o; void main(){ o=vec4(v,1.); }');
+  const FULL = 'out vec2 uv; void main(){ uv=vec2(gl_VertexID&1, gl_VertexID>>1)*2.; gl_Position=vec4(uv*2.-1., 0., 1.); }';
+  // shrink the picture to a quarter, applying the exposure
+  const shrink = program(FULL, `uniform sampler2D t; uniform float k; out vec4 o;
+    void main(){ ivec2 p=ivec2(gl_FragCoord.xy)*4; vec3 c=vec3(0); for(int i=0;i<16;i++) c+=texelFetch(t, p+ivec2(i&3,i>>2), 0).rgb; o=vec4(clamp(c*k/16., 0., 40.), 1.); }`);
+  const blur = program(FULL, `uniform sampler2D t; uniform vec2 d; in vec2 uv; out vec4 o;
+    void main(){ vec3 c=vec3(0); float s=0.; for(int i=-10;i<=10;i++){ float g=exp(-float(i*i)/26.); c+=texture(t, uv+d*float(i)).rgb*g; s+=g; } o=vec4(c/s, 1.); }`);
+  // develop the picture, with a soft glow around bright light
+  const develop = program(FULL, `uniform sampler2D t, near, far; uniform float k, px; in vec2 uv; out vec4 o;
+    float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }
+    void main(){
+      vec3 beam=max(texelFetch(t, ivec2(gl_FragCoord.xy), 0).rgb*k, 0.), n=texture(near, uv).rgb, f=texture(far, uv).rgb;
+      vec3 light=1.-exp(-(beam+n*.08+f*.07)); light=pow(light, vec3(.80));
+      light=clamp(mix(vec3(dot(light, vec3(.3,.5,.2))), light, 1.08), 0., 1.);
+      o=vec4(light+(h(gl_FragCoord.xy)-.5)/255., 1.);
+    }`);
+  if (!lines || !develop || !shrink || !blur) return null;
+  const data = new Float32Array(MAX * 10), buf = gl.createBuffer(), va = gl.createVertexArray(), empty = gl.createVertexArray();
+  gl.bindVertexArray(va); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, data.byteLength, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 20, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 20, 8);
+  const tex = gl.createTexture(), fbo = gl.createFramebuffer();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  const layer = () => {
+    const tx = gl.createTexture(), fb = gl.createFramebuffer(); let W = 0, H = 0;
+    return { tx, resize(w, h) {
+      W = w; H = h; gl.bindTexture(gl.TEXTURE_2D, tx); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      for (const [a, b] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, b);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tx, 0);
+    }, use() { gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, W, H); } };
+  };
+  const nearA = layer(), nearB = layer(), farA = layer(), farB = layer(), at = {};
+  const pass = (p, texs, vals, target) => {
+    if (target) target.use(); else { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, c.width, c.height); }
+    gl.useProgram(p);
+    texs.forEach(([name, tx], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tx); gl.uniform1i(gl.getUniformLocation(p, name), i); });
+    for (const v in vals) { const l = gl.getUniformLocation(p, v); Array.isArray(vals[v]) ? gl.uniform2f(l, ...vals[v]) : gl.uniform1f(l, vals[v]); }
+    gl.drawArrays(gl.TRIANGLES, 0, 3); gl.activeTexture(gl.TEXTURE0);
+  };
+  let count = 0, scene, src, lost = false;
+  c.addEventListener('webglcontextlost', () => { lost = true; });
+  return {
+    canvas: c,
+    get ok() { return !lost; },
+    get busy() { return !lost && count < LIMIT; },
+    size(w, h) {
+      if (c.width === w && c.height === h && count) return false;
+      c.width = w; c.height = h;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, deep ? gl.RGBA32F : gl.RGBA16F, w, h, 0, gl.RGBA, deep ? gl.FLOAT : gl.HALF_FLOAT, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      [nearA, nearB].forEach(l => l.resize(Math.max(1, w >> 2), Math.max(1, h >> 2))); [farA, farB].forEach(l => l.resize(Math.max(1, w >> 4), Math.max(1, h >> 4)));
+      return true;
+    },
+    reset(level, pieces) {
+      scene = makeScene(level, pieces); src = level.src; count = 0;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    },
+    add(ms) {
+      const width = src.w || 8, dx = Math.cos(src.a * D), dy = Math.sin(src.a * D), pxPerUnit = c.width / BW, end = performance.now() + ms;
+      let n = 0;
+      const batch = () => {
+        if (!n) return;
+        gl.bindVertexArray(va); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * 5);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, c.width, c.height);
+        gl.useProgram(lines); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.drawArrays(gl.LINES, 0, n); n = 0;
+      };
+      for (let i = 0; count < LIMIT && (i < 600 || (i & 63) || performance.now() < end); i++) {
+        // evenly spread quasi-random samples over beam width and wavelength
+        const u = (count * .7548776662 % 1) * 2 - 1, w = 400 + (count * .5698402910 % 1) * 300; count++;
+        const [r, g, b] = waveRGB(w), o = u * width / 2;
+        shoot(scene, src.x - dy * o, src.y + dx * o, dx, dy, w, profile(u, src.w), (x1, y1, x2, y2, p) => {
+          const lx = Math.abs(x2 - x1), ly = Math.abs(y2 - y1), len = Math.max(lx, ly);
+          if (len < 1e-3 || n > MAX * 2 - 2) return;
+          const k = p * pxPerUnit * Math.hypot(lx, ly) / len;   // slanted lines cover fewer pixels per unit length
+          for (const [x, y] of [[x1, y1], [x2, y2]]) { const j = n++ * 5; data[j] = x; data[j + 1] = y; data[j + 2] = r * k; data[j + 3] = g * k; data[j + 4] = b * k; }
+        }, () => {});
+        if (n > MAX * 2 - 400) batch();
+      }
+      batch();
+      gl.disable(gl.BLEND); gl.bindVertexArray(empty);
+      const k = EXPOSURE(src) * width / count, u = c.width / 1000 / c.width;      // blur sizes are in board units, so the look is the same at any size
+      const ay = u * c.width / c.height;
+      pass(shrink, [['t', tex]], { k }, nearA);
+      pass(blur, [['t', nearA.tx]], { d: [u * 1.6, 0] }, nearB); pass(blur, [['t', nearB.tx]], { d: [0, ay * 1.6] }, nearA);
+      pass(blur, [['t', nearA.tx]], { d: [u * 9, 0] }, farB); pass(blur, [['t', farB.tx]], { d: [0, ay * 9] }, farA);
+      pass(develop, [['t', tex], ['near', nearA.tx], ['far', farA.tx]], { k }, null);
+    },
+  };
+})();
+let pending = 0;
+function refine() {
+  pending = 0;
+  if (light && light.busy) light.add(9);
+  draw();
+}
+
+let sized = false;                       // true once the light renderer matches the board size
+let li = 0, pieces = [], sel = -1, drag = null, motion = null, wonAt = 0, result, scale = 1, upright = false, touch = matchMedia('(pointer: coarse)').matches, hints = 0, wasWon = false;
+let done = new Set();
+// Levels 1-16 were rebuilt, so marks from the older save only count from level 17 on.
+try { const s = localStorage.getItem('light-bender-3'); done = new Set(s ? JSON.parse(s) : JSON.parse(localStorage.getItem('light-bender-2') || '[]').filter(i => i > 15)); } catch (e) {}
+const save = () => { try { localStorage.setItem('light-bender-3', JSON.stringify([...done])); } catch (e) {} };
+
+function load(i) {
+  li = i; document.body.classList.remove('picking'); $('more').setAttribute('aria-expanded', 'false'); sel = -1; fingers.clear(); hints = 0; drag = null; motion = null; wasWon = false; pieces = startPieces(LEVELS[i]);
+  say(touch && TOUCH_TIPS[i] || LEVELS[i].tip); refresh();
+}
+const TOUCH_TIPS = ['Drag the mirror into the beam. Turn it with the round handle, two fingers, or the buttons below.', 'Light leaves a mirror at the same angle it arrived. Tap the turn buttons for small steps.'];
+const nameOf = p => ({ grating:'diffraction grating', spread:'spreading lens', bowl:'curved mirror', block:'glass block', filter: { R:'red', G:'green', B:'blue' }[p.c] + ' filter' })[p.t] || p.t;
+const say = t => { $('hintText').textContent = t; };
+function refresh() {
+  result = trace(LEVELS[li], pieces);
+  if (result.won && !drag && !motion && !wasWon) {
+    const last = done.size === LEVELS.length - 1 && !done.has(li);
+    wasWon = true; wonAt = performance.now(); sel = -1; done.add(li); save();
+    say(last ? 'Every level solved!' : 'Solved.');
+  }
+  $('title').textContent = LEVELS[li].name; $('count').textContent = `Level ${li + 1} of ${LEVELS.length}`;
+  $('prev').disabled = li === 0; $('next').disabled = li === LEVELS.length - 1;
+  $('win').classList.toggle('on', wasWon && li < LEVELS.length - 1 && !drag);
+  [...$('levels').children].forEach((b, i) => {
+    b.className = (done.has(i) ? 'done ' : '') + (i === li ? 'current' : '');
+    b.setAttribute('aria-label', `Level ${i + 1}, ${LEVELS[i].name}${done.has(i) ? ', solved' : ''}`);
+  });
+  if (sized && light.ok) { light.reset(LEVELS[li], pieces); light.add(9); }
+  draw();
+}
+
+function shape(p) {
+  ctx.beginPath();
+  if (['mirror', 'splitter', 'filter', 'grating'].includes(p.t)) { ctx.moveTo(-MIRROR / 2, 0); ctx.lineTo(MIRROR / 2, 0); }
+  else if (p.t === 'bowl') { const h = Math.asin(MIRROR / 2 / BOWL_R); ctx.arc(0, -BOWL_R, BOWL_R, Math.PI / 2 - h, Math.PI / 2 + h); }
+  else if (p.t === 'block') ctx.rect(-BLOCK_W / 2, -BLOCK_H / 2, BLOCK_W, BLOCK_H);
+  else if (p.t === 'spread') { const h = Math.asin(DIV_H / 2 / DIV_R), c = DIV_T / 2 + DIV_R; ctx.arc(c, 0, DIV_R, Math.PI + h, Math.PI - h, true); ctx.arc(-c, 0, DIV_R, h, -h, true); ctx.closePath(); }
+  else if (p.t === 'prism') {
+    const R = PRISM / Math.sqrt(3);
+    [-90, 30, 150].forEach(k => ctx.lineTo(R * Math.cos(k * D), R * Math.sin(k * D))); ctx.closePath();
+  } else {
+    const h = Math.asin(LENS_H / 2 / LENS_R), off = LENS_R * Math.cos(h);
+    ctx.arc(-off, 0, LENS_R, -h, h); ctx.arc(off, 0, LENS_R, Math.PI - h, Math.PI + h); ctx.closePath();
+  }
+}
+// ---- drawing pieces
+function drawPiece(p, ghost) {
+  ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.a * D); shape(p);
+  const line = (w, c) => { ctx.lineWidth = w; ctx.strokeStyle = c; ctx.stroke(); };
+  if (ghost) { ctx.setLineDash([5, 6]); line(2, '#ffd34d'); }
+  else if (p.t === 'mirror' || p.t === 'bowl') { line(THICK, '#8d949e'); line(2, '#f4f6f9'); }
+  else if (p.t === 'splitter') { line(THICK, '#3d434b'); ctx.setLineDash([8, 7]); line(2.5, '#e6ebf2'); }
+  else if (p.t === 'grating') { line(THICK + 2, '#5b626c'); ctx.setLineDash([1.5, 2.5]); line(THICK + 2, '#dfe6ef'); }
+  else if (p.t === 'filter') { line(THICK + 1, GOAL_COLOR[p.c]); }
+  else { ctx.fillStyle = 'rgba(190,210,235,.12)'; ctx.fill(); ctx.lineJoin = 'round'; line(1.5, 'rgba(225,235,248,.8)'); }
+  ctx.restore();
+}
+function drawWall(w) { ctx.fillStyle = '#3a3a3a'; ctx.fillRect(w.x, w.y, w.w, w.h); }
+function drawLamp(s) {
+  ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(s.a * D);
+  const h = srcHeight(s); ctx.fillStyle = '#555'; ctx.fillRect(-44, -h / 2, 44, h);
+  ctx.fillStyle = '#fff'; ctx.fillRect(-3, -(s.w || 8) / 2, 3, s.w || 8); ctx.restore();
+}
+function drawGoal(g, f, i) {
+  const r = g.r || GOAL_R, col = GOAL_COLOR[g.c], on = f >= 1, T = 2 * Math.PI;
+  ctx.beginPath(); ctx.arc(g.x, g.y, r, 0, T); ctx.fillStyle = on ? col : '#000'; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = col; ctx.globalAlpha = on ? 1 : .6; ctx.stroke(); ctx.globalAlpha = 1;
+  if (on) {
+    const a = 1 - Math.min(1, (performance.now() - wonAt) / 900), R = r + 40, halo = ctx.createRadialGradient(g.x, g.y, r, g.x, g.y, R);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .38; halo.addColorStop(0, col); halo.addColorStop(1, 'transparent');
+    ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(g.x, g.y, R, 0, T); ctx.arc(g.x, g.y, r + 1.5, 0, T, true); ctx.fill();
+    if (wasWon && a > 0 && !calm) { ctx.globalAlpha = a; ctx.strokeStyle = col; ctx.lineWidth = 3 * a; ctx.beginPath(); ctx.arc(g.x, g.y, r + 6 + (1 - a) ** .5 * 70, 0, T); ctx.stroke(); }
+    ctx.restore();
+  } else if (f > 0) { ctx.strokeStyle = col; ctx.lineWidth = 3.5; ctx.beginPath(); ctx.arc(g.x, g.y, r + 9, -Math.PI / 2, -Math.PI / 2 + f * T); ctx.stroke(); }
+  if (g.c !== 'W') {
+    ctx.fillStyle = on ? '#0b1020' : col; ctx.font = `700 ${r > 20 ? 19 : 15}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.save(); ctx.translate(g.x, g.y); if (upright) ctx.rotate(Math.PI / 2); ctx.fillText(g.c, 0, 1); ctx.restore();
+  }
+}
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+// The handle flips to the other side of the piece when it would leave the board.
+function handleOf(p) {
+  const HANDLE = Math.max(92, 92 * Math.min(1.25, .7 / scale));   // a little further out on small screens, clear of the piece
+  const at = s => ({ x: p.x + s * HANDLE * Math.cos(p.a * D), y: p.y + s * HANDLE * Math.sin(p.a * D), s });
+  const h = at(1), inside = h.x > 12 && h.x < BW - 12 && h.y > 12 && h.y < BH + TRAY - 12;
+  return drag && drag.rot ? at(drag.s) : inside ? h : at(-1);
+}
+
+// Chooses the layout. On a phone held upright the whole board is turned a quarter left, so it fills the screen.
+function layout() {
+  const b = document.body, W = document.documentElement.clientWidth, V = innerHeight, H = BH + TRAY, c = b.classList;
+  const compact = Math.min(W, V) < 600; upright = compact && V >= W;
+  c.toggle('compact', compact); c.toggle('side', compact && !upright); c.toggle('touch', touch || compact);
+  if (!compact) { c.remove('picking'); scale = Math.max(.3, Math.min((W - 34) / BW, (V - (touch ? 236 : 178)) / H, 1.5)); }
+  else {
+    const st = getComputedStyle(b), px = k => parseFloat(st[k]), w = W - px('paddingLeft') - px('paddingRight') - 2, h = V - px('paddingTop') - px('paddingBottom') - 2;
+    if (upright) scale = Math.min(w / H, (h - $('hintText').offsetHeight - 12 - document.querySelector('header').offsetHeight - 8 - $('tools').offsetHeight - 10) / BW);
+    else scale = Math.min(h / H, (w - 212) / BW);
+    scale = Math.max(.2, scale);
+  }
+  const [cw, ch] = upright ? [H, BW] : [BW, H];
+  b.style.setProperty('--w', cw * scale + 2 + 'px');
+  cv.style.width = cw * scale + 'px'; cv.style.height = ch * scale + 'px';
+}
+function draw() {
+  const useGL = light && light.ok;
+  const L = LEVELS[li], dpr = Math.min(window.devicePixelRatio || 1, 2.5), H = BH + TRAY;
+  const pw = Math.round(BW * scale * dpr), ph = Math.round(H * scale * dpr), [cw, ch] = upright ? [ph, pw] : [pw, ph];
+  if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
+  if (upright) ctx.setTransform(0, -pw / BW, ph / H, 0, 0, pw); else ctx.setTransform(pw / BW, 0, 0, ph / H, 0, 0);
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, BW, H);
+
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, BW, BH); ctx.clip();
+  if (useGL) {
+    if (light.size(pw, Math.round(ph * BH / H)) || !sized) { sized = true; light.reset(L, pieces); light.add(9); }
+    ctx.drawImage(light.canvas, 0, 0, BW, BH);
+    if (light.busy && !pending) pending = requestAnimationFrame(refine);
+  } else {
+    ctx.globalCompositeOperation = 'lighter'; ctx.lineWidth = L.src.w ? Math.min(4, L.src.w / 14) : 1.6;
+    for (const g of result.segs) {
+      const k = g.p * (L.src.w ? 15 : 7) * WAVES.length * 14;
+      ctx.strokeStyle = `rgb(${waveRGB(g.w).map(v => Math.max(0, Math.min(255, v * k))).join()})`;
+      ctx.beginPath(); ctx.moveTo(g.x1, g.y1); ctx.lineTo(g.x2, g.y2); ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  ctx.fillStyle = '#0e0e0e'; ctx.fillRect(0, BH, BW, TRAY); ctx.fillStyle = '#2c2c2c'; ctx.fillRect(0, BH, BW, 1);
+  (L.walls || []).forEach(drawWall);
+  L.goals.forEach((g, i) => drawGoal(g, result.fill[i], i));
+  drawLamp(L.src);
+  if (wasWon && !calm && performance.now() - wonAt < 900 && !pending) pending = requestAnimationFrame(refine);
+  L.sol.slice(0, hints).forEach(p => drawPiece(p, true));
+  pieces.forEach(p => drawPiece(p));
+  if (sel >= 0) {
+    const p = pieces[sel], h = handleOf(p);
+    ctx.setLineDash([3, 5]); ctx.strokeStyle = '#8a8a8a'; ctx.lineWidth = 1.3;
+    ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(h.x, h.y); ctx.stroke(); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(h.x, h.y, 9, 0, 7); ctx.fillStyle = '#fff'; ctx.fill();
+  }
+}
+
+const pos = e => { const r = cv.getBoundingClientRect(); const x = (e.clientX - r.left) / scale, y = (e.clientY - r.top) / scale; return upright ? { x: BW - y, y: x } : { x, y }; };
+function pick(m) {
+  let best = -1, bd = Math.max(34, 24 / scale);
+  pieces.forEach((p, i) => {
+    const c = Math.cos(p.a * D), s = Math.sin(p.a * D), x = (m.x - p.x) * c + (m.y - p.y) * s, y = -(m.x - p.x) * s + (m.y - p.y) * c;
+    const d = p.t === 'prism' ? Math.hypot(x, y) - 34 : p.t === 'block' ? Math.hypot(Math.max(0, Math.abs(x) - 60), Math.max(0, Math.abs(y) - 35)) : p.t === 'lens' || p.t === 'spread' ? Math.hypot(x, Math.max(0, Math.abs(y) - (p.t === 'lens' ? LENS_H : DIV_H) / 2))
+      : Math.hypot(Math.max(0, Math.abs(x) - MIRROR / 2), y);
+    if (d < bd) { bd = d; best = i; }
+  });
+  return best;
+}
+const fingers = new Map();
+const spread = () => { const [a, b] = [...fingers.values()]; return Math.atan2(b.y - a.y, b.x - a.x) / D; };
+cv.addEventListener('pointerdown', e => {
+  const m = pos(e);
+  fingers.set(e.pointerId, m);
+  if (fingers.size === 2 && sel >= 0) {                    // two fingers twist the selected piece
+    drag = { twist: spread(), a: pieces[sel].a }; cv.setPointerCapture(e.pointerId); return;
+  }
+  if (fingers.size > 1) return;
+  if (sel >= 0) {
+    const h = handleOf(pieces[sel]);
+    if (Math.hypot(m.x - h.x, m.y - h.y) < Math.max(24, 24 / scale) && Math.hypot(m.x - h.x, m.y - h.y) < Math.hypot(m.x - pieces[sel].x, m.y - pieces[sel].y)) drag = { rot: true, s: h.s, off: pieces[sel].a - Math.atan2(m.y - pieces[sel].y, m.x - pieces[sel].x) / D };
+  }
+  if (!drag) {
+    if (motion) return;
+    const hit = pick(m); if (hit >= 0 || !touch) sel = hit;
+    if (hit >= 0) drag = { ox: pieces[sel].x - m.x, oy: pieces[sel].y - m.y };
+  }
+  if (drag) cv.setPointerCapture(e.pointerId);
+  refresh();
+});
+cv.addEventListener('pointermove', e => {
+  const m = pos(e);
+  if (!drag) { cv.style.cursor = pick(m) >= 0 ? 'grab' : 'default'; return; }
+  const p = pieces[sel];
+  if (fingers.has(e.pointerId)) fingers.set(e.pointerId, m);
+  if (drag.twist !== undefined) { if (fingers.size === 2) glide(p, p.x, p.y, drag.a + spread() - drag.twist); return; }
+  if (drag.rot) { let a = Math.atan2(m.y - p.y, m.x - p.x) / D + drag.off; if (e.shiftKey) a = Math.round(a / 15) * 15; glide(p, p.x, p.y, a); }
+  else glide(p, m.x + drag.ox, m.y + drag.oy, p.a);
+});
+const drop = e => { fingers.delete(e.pointerId); if (drag && drag.twist !== undefined && fingers.size) return; if (drag) { drag = null; refresh(); } };
+cv.addEventListener('pointerup', drop); cv.addEventListener('pointercancel', drop);
+// Puts a piece at x, y, a, sliding it around whatever is in the way. If there is no room it stays where it was.
+function place(p, x, y, a) {
+  const was = [p.x, p.y, p.a], hold = () => { p.x = Math.max(10, Math.min(BW - 10, p.x)); p.y = Math.max(10, Math.min(BH + TRAY - 10, p.y)); };
+  p.x = x; p.y = y; p.a = a; hold();
+  if (!settle(LEVELS[li], pieces, p) || p.x < 9 || p.x > BW - 9 || p.y < 9 || p.y > BH + TRAY - 9) { [p.x, p.y, p.a] = was; return false; }
+  return true;
+}
+const move = (p, x, y) => place(p, x, y, p.a);
+// Pieces have a little weight: they catch up with the pointer instead of jumping to it.
+function glide(p, x, y, a) {
+  a = p.a + ((a - p.a + 540) % 360 + 360) % 360 - 180;
+  const start = !motion;
+  motion = { ...(motion && motion.p === p ? motion : { last: performance.now() }), p, x, y, a };
+  if (calm) { motion = null; place(p, x, y, a); return refresh(); }
+  if (start) requestAnimationFrame(step);
+}
+// Heavier pieces (glass weighs more than a thin mirror) take a little longer to get going and to stop.
+const massOf = p => ({ block: 2.2, prism: 2.6, lens: 1.6, bowl: 1.2 })[p.t] || 1;
+// Critically damped spring towards the pointer, moved in short steps so a fast pull cannot jump through a wall by accident.
+// Contact stops the part of the motion that runs into the obstacle, and the piece slides along it.
+function step(now) {
+  if (!motion) return;
+  const m = motion, p = m.p, dt = Math.max(.004, Math.min(.05, (now - m.last) / 1000)), K = 62 / Math.sqrt(massOf(p)), was = [p.x, p.y, p.a];
+  m.last = now; m.vx = m.vx || 0; m.vy = m.vy || 0; m.va = m.va || 0;
+  const n = Math.max(2, Math.min(24, Math.ceil((Math.hypot(m.x - p.x, m.y - p.y) * .6 + Math.hypot(m.vx, m.vy) * dt) / 10))), h = dt / n, e = Math.exp(-K * h);
+  const spring = (d, v) => { const c = v + K * d; return [(d + c * h) * e, (v - K * c * h) * e]; };      // exact solution, so it is the same at any frame rate
+  let blocked = false;
+  for (let i = 0; i < n; i++) {
+    const [dx, vx] = spring(p.x - m.x, m.vx), [dy, vy] = spring(p.y - m.y, m.vy), [da, va] = spring(p.a - m.a, m.va), o = [p.x, p.y, p.a], X = m.x + dx, Y = m.y + dy;
+    place(p, X, Y, m.a + da);
+    const off = Math.hypot(p.x - X, p.y - Y);
+    m.vx = vx; m.vy = vy; m.va = va;
+    if (off > .01 || p.a !== m.a + da) { blocked = true; m.vx = (p.x - o[0]) / h; m.vy = (p.y - o[1]) / h; m.va = (p.a - o[2]) / h; }
+  }
+  const near = Math.hypot(m.x - p.x, m.y - p.y) < .15 && Math.abs(m.a - p.a) < .05 && Math.hypot(m.vx, m.vy) < 8;
+  const still = Math.hypot(p.x - was[0], p.y - was[1]) < .05 && Math.abs(p.a - was[2]) < .03;
+  if (near) place(p, m.x, m.y, m.a);
+  m.held = blocked && still ? (m.held || 0) + dt : 0;
+  // pulled well past an obstacle, or let go on the far side: lift the piece over to the spot itself
+  const lift = m.held > (drag ? .12 : 0) && Math.hypot(m.x - p.x, m.y - p.y) > 24;
+  if (lift && place(p, m.x, m.y, m.a)) m.vx = m.vy = m.va = m.held = 0;
+  if (near || (still && !drag)) motion = null; else if (!still || m.held || Math.hypot(m.x - p.x, m.y - p.y) > .15) requestAnimationFrame(step); else motion = null;
+  refresh();
+}
+cv.addEventListener('wheel', e => {
+  if (sel < 0) return;
+  e.preventDefault(); const p = pieces[sel]; motion = null; place(p, p.x, p.y, p.a + Math.sign(e.deltaY || e.deltaX) * (e.shiftKey ? .25 : 1)); refresh();
+}, { passive: false });
+cv.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase(), step = e.shiftKey ? .25 : 2;   // Shift for fine steps
+  if (k === ' ' ) { sel = (sel + 1) % pieces.length; e.preventDefault(); return refresh(); }
+  if (sel < 0) return;
+  const p = pieces[sel];
+  motion = null;
+  if (k === 'q') place(p, p.x, p.y, p.a - step); else if (k === 'e') place(p, p.x, p.y, p.a + step);
+  else if (k === 'arrowleft') move(p, p.x - step, p.y); else if (k === 'arrowright') move(p, p.x + step, p.y);
+  else if (k === 'arrowup') move(p, p.x, p.y - step); else if (k === 'arrowdown') move(p, p.x, p.y + step);
+  else return;
+  e.preventDefault(); refresh();
+});
+// Touch buttons: a tap makes one small step, holding speeds up.
+document.querySelectorAll('#tools button').forEach(b => {
+  let timer = 0;
+  const go = n => {
+    if (sel < 0 && pieces.length === 1) sel = 0;
+    if (sel < 0) return say('Tap a piece first, then use the buttons to fine-tune it.');
+    const p = pieces[sel], k = n < 6 ? 1 : n < 25 ? 2 : 5, dx = +(b.dataset.dx || 0) * k, dy = +(b.dataset.dy || 0) * k, a = +(b.dataset.turn || 0) * .5 * k;
+    motion = null;
+    if (upright) place(p, p.x - dy, p.y + dx, p.a + a); else place(p, p.x + dx, p.y + dy, p.a + a);
+    refresh(); timer = setTimeout(go, n ? 45 : 320, n + 1);
+  };
+  const stop = () => { clearTimeout(timer); timer = 0; };
+  b.addEventListener('pointerdown', e => { e.preventDefault(); stop(); go(0); });
+  for (const t of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(t, stop);
+  b.addEventListener('click', e => { if (e.detail === 0) { go(0); stop(); } });   // keyboard and screen reader
+  b.addEventListener('contextmenu', e => e.preventDefault());
+});
+$('close').onclick = () => { document.body.classList.remove('picking'); $('more').setAttribute('aria-expanded', 'false'); };
+$('more').onclick = () => { document.body.classList.add('picking'); $('more').setAttribute('aria-expanded', 'true'); };
+$('hint').onclick = () => {
+  const n = LEVELS[li].sol.length;
+  if (hints < n) hints++;
+  say(hints < n ? `Dashed outline: where a ${nameOf(LEVELS[li].sol[hints - 1])} can go. ${touch ? 'Tap' : 'Press'} Hint again for the next.` : 'All the pieces of one solution are outlined.');
+  draw();
+};
+$('reset').onclick = () => load(li);
+$('prev').onclick = () => load(li - 1);
+$('next').onclick = $('go').onclick = () => load(li + 1);
+LEVELS.forEach((L, i) => { const b = document.createElement('button'); b.textContent = i + 1; b.title = L.name; b.onclick = () => load(i); $('levels').append(b); });
+
+let turning = 0;
+const relayout = () => { layout(); draw(); clearTimeout(turning); turning = setTimeout(() => { layout(); draw(); }, 250); };   // once more after a phone finishes rotating
+addEventListener('resize', relayout);
+layout();
+const first = LEVELS.findIndex((_, i) => !done.has(i));
+load(first < 0 ? 0 : first);
+</script>
+</body>
+</html>
