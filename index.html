@@ -110,11 +110,20 @@ const WAVES = Array.from({ length: 31 }, (_, i) => 400 + i * 10);
 const THICK = 6, FAINT = .003;     // mirror thickness, weakest ray worth following (share of its source ray)
 const DIV_R = 80, DIV_H = 90, DIV_T = 5;         // spreading lens: surface radius, height, thickness at its centre
 const BOWL_R = 260, BLOCK_W = 120, BLOCK_H = 70; // curved mirror radius, glass block size
-// Glass shapes given by their corners: a right-angle prism, and Fresnel's rhomb, whose slanted faces meet the light at 54.6 degrees.
-const POLY = { corner: [[-70, 23.33], [0, -46.67], [70, 23.33]],
-  rhomb: [[-46.75, -58.2], [46.75, 8.2], [46.75, 58.2], [-46.75, -8.2]] };
-const FLAT = ['splitter', 'filter', 'grating', 'polar', 'grid', 'quarter', 'quartz', 'dichro'];     // thin sheets
-const GLASS = ['prism', 'lens', 'spread', 'block', 'corner', 'rhomb'];
+// Two prisms given by their corners: light crown glass, and a slim wedge of heavy flint glass that undoes its colours.
+const POLY = { crown: [[0, -62], [53.7, 31], [-53.7, 31]], wedge: [[0, -74], [15.7, 37], [-15.7, 37]] };
+const FLAT = ['splitter', 'filter', 'grating', 'grid', 'quarter'];     // thin sheets
+const LENSES = { lens: [LENS_R, LENS_H], strong: [95, 96], weak: [330, 130] };     // surface radius, height
+const BALLS = { ball: 42, drop: 53 };                                              // solid spheres: glass and water
+const GLASS = ['prism', 'spread', 'block', 'wedge', 'crown', 'pipe', 'tank', ...Object.keys(LENSES), ...Object.keys(BALLS)];
+// Curved mirrors, as height y(x) above the tangent at their middle. The hollow side is up (negative y).
+const CURVES = {
+  dish: { h: 90, f: 110 },                       // parabola: y = -x^2 / 4f, every ray along the axis meets at f
+  oval: { h: 90, a: 200, b: 120 },               // ellipse: light from one focus always lands on the other
+  bulge: { h: 50, r: 150 },                      // the outside of a circle: spreads light
+};
+const PIPE = [120, 90];                          // bent glass rod: outer and inner radius
+const MASS = 14;                                 // black hole: GM/c^2 in board units
 const DIV_X = DIV_T / 2 + DIV_R - Math.sqrt(DIV_R ** 2 - (DIV_H / 2) ** 2);
 // ---- materials, from published measurements (w is the wavelength in nm; one board unit is half a millimetre)
 const between = (rows, w, k) => {
@@ -127,10 +136,12 @@ const CROWN = { name: 'N-BK7', c: [1.03961212, .00600069867, .231792344, .020017
   k: [[400, 1.0227], [420, .93912], [436, 1.1147], [460, 1.0286], [500, .95781], [546, .69658], [580, .92541], [620, 1.1877], [660, 1.2643], [700, .89305]] };
 const FLINT = { name: 'N-SF11', c: [1.73759695, .013188707, .313747346, .0623068142, 1.89878101, 155.23629],
   k: [[400, 65.04], [420, 28.171], [436, 19.327], [460, 12.209], [500, 7.6618], [546, 3.8662], [580, 2.9778], [620, 3.7858], [660, 4.03], [700, 3.3676]] };
-const sellmeier = (g, w) => { const q = w * w / 1e6, c = g.c; return Math.sqrt(1 + c[0] * q / (q - c[1]) + c[2] * q / (q - c[3]) + c[4] * q / (q - c[5])); };
+const sellmeier = (g, w) => { const q = w * w / 1e6, c = g.c; let e = 1; for (let i = 0; i < c.length; i += 2) e += c[i] * q / (q - c[i + 1]); return Math.sqrt(e); };
+// Water at 20 C (Daimon & Masumura, 2007)
+const WATER = { name: 'water', c: [.5684027565, .005101829712, .1726177391, .01821153936, .02086189578, .02620722293, .1130748688, 10.69792721] };
 // Beer-Lambert law: the share of light lost per board unit of glass
 const soak = (g, w) => 4 * Math.PI * between(g.k, w, 1) * 1e-8 / (w * 1e-9) * .0005;
-const madeOf = t => t === 'prism' ? FLINT : CROWN;
+const madeOf = t => t === 'prism' || t === 'wedge' ? FLINT : t === 'drop' ? WATER : CROWN;
 const indexOf = (t, w) => sellmeier(madeOf(t), w);
 // Evaporated silver, complex refractive index n + ik (Johnson & Christy, 1972)
 const SILVER = [[397.4, .05, 2.07], [413.3, .05, 2.275], [430.5, .04, 2.462], [450.9, .04, 2.657], [471.4, .05, 2.869], [495.9, .05, 3.093], [520.9, .05, 3.324],
@@ -148,44 +159,9 @@ function metalMix(n, k, c) {
   const [sr, si] = div(c - a, -b, c + a, b), er = (n * n - k * k) * c, ei = f * c, [pr, pi] = div(er - a, ei - b, er + a, ei + b);
   return [sr * pr + si * pi, si * pr - sr * pi];
 }
-// Quartz turns the plane of polarised light, blue about twice as fast as red (Chandrasekhar's formula, degrees per mm along the optic axis)
-const QUARTZ_MM = 4.5;
-const quartzTurn = w => { const q = w * w / 1e6; return 7.19 * q / (q - .0926283 ** 2) ** 2; };
-// ---- thin-film mirrors. Many quarter-wave layers of titania and silica reflect one part of the spectrum by interference.
-const TITANIA = [[397.96, 2.6889], [407.23, 2.6557], [416.71, 2.6267], [426.42, 2.6011], [436.35, 2.5783], [446.52, 2.5578], [467.56, 2.5223], [489.59, 2.4927], [512.67, 2.4675], [536.83, 2.4460], [562.13, 2.4273], [588.62, 2.4111], [616.36, 2.3968], [645.41, 2.3842], [675.83, 2.3730], [707.68, 2.3630]];
-const SILICA = { c: [.6961663, .0684043 ** 2, .4079426, .1162414 ** 2, .8974794, 9.896161 ** 2] };
-const DICHRO = { R: { at: 755, half: 'L', pairs: 9 }, B: { at: 455, half: 'H', pairs: 9 } };
-// Characteristic matrix method: returns [Rs, Rp, mixing on reflection (re, im), mixing on transmission (re, im)]
-function film(kind, w, sin) {
-  const spec = DICHRO[kind], nH = l => between(TITANIA, l, 1), nL = l => sellmeier(SILICA, l), out = [];
-  const hH = spec.at / 4 / nH(spec.at), hL = spec.at / 4 / nL(spec.at), H = nH(w), L = nL(w), G = sellmeier(CROWN, w);
-  const cos = n => Math.sqrt(1 - (sin / n) ** 2), one = spec.half === 'H' ? [[H, hH / 2], [L, hL], [H, hH / 2]] : [[L, hL / 2], [H, hH], [L, hL / 2]];
-  for (const p of [0, 1]) {
-    const eta = n => p ? n / cos(n) : n * cos(n);
-    // lossless layers: the matrix is [[a, ib], [ic, d]] with real a, b, c, d
-    let a = 1, b = 0, c = 0, d = 1;
-    for (let i = 0; i < spec.pairs; i++) for (const [n, h] of one) {
-      const q = 2 * Math.PI * n * h * cos(n) / w, C = Math.cos(q), S = Math.sin(q), e = eta(n);
-      [a, b, c, d] = [a * C - b * S * e, a * S / e + b * C, c * C + d * S * e, d * C - c * S / e];
-    }
-    const e0 = eta(1), es = eta(G), Br = a, Bi = b * es, Cr = d * es, Ci = c, Dr = e0 * Br + Cr, Di = e0 * Bi + Ci, dd = Dr * Dr + Di * Di, Nr = e0 * Br - Cr, Ni = e0 * Bi - Ci, f = p ? -1 : 1;
-    out.push([f * (Nr * Dr + Ni * Di) / dd, f * (Ni * Dr - Nr * Di) / dd, Dr / Math.sqrt(dd), -Di / Math.sqrt(dd)]);
-  }
-  const [s, t] = out, Rs = s[0] ** 2 + s[1] ** 2, Rp = t[0] ** 2 + t[1] ** 2, g = Math.sqrt(Math.max(0, (1 - Rs) * (1 - Rp)));
-  return [Rs, Rp, s[0] * t[0] + s[1] * t[1], s[1] * t[0] - s[0] * t[1], g * (s[2] * t[2] + s[3] * t[3]), g * (s[3] * t[2] - s[2] * t[3])];
-}
-// The films are worked out once on a grid (every 2.5 nm and 2 degrees) and read off from there.
-const FILMS = {};
-function dichroic(kind, w, c) {
-  const NA = 45, T = FILMS[kind] || (FILMS[kind] = Array.from({ length: 121 * NA }, (_, i) => film(kind, 400 + (i / NA | 0) * 2.5, Math.sin(i % NA * 2 * D))));
-  const x = Math.max(0, Math.min(119.999, (w - 400) / 2.5)), y = Math.min(NA - 1.001, Math.acos(Math.min(1, c)) / D / 2), i = x | 0, j = y | 0, u = x - i, v = y - j, k = i * NA + j;
-  const P = T[k], Q = T[k + 1], U = T[k + NA], V = T[k + NA + 1], o = [];
-  for (let m = 0; m < 6; m++) o.push((P[m] * (1 - v) + Q[m] * v) * (1 - u) + (U[m] * (1 - v) + V[m] * v) * u);
-  return o;
-}
 // Everything that depends only on the wavelength, worked out once per ray
 let now = { w: 0 };
-const at = w => now.w === w ? now : (now = { w, nCrown: sellmeier(CROWN, w), nFlint: sellmeier(FLINT, w), aCrown: soak(CROWN, w), aFlint: soak(FLINT, w), agN: between(SILVER, w, 1), agK: between(SILVER, w, 2) });
+const at = w => now.w === w ? now : (now = { w, nCrown: sellmeier(CROWN, w), nFlint: sellmeier(FLINT, w), nWater: sellmeier(WATER, w), aCrown: soak(CROWN, w), aFlint: soak(FLINT, w), agN: between(SILVER, w, 1), agK: between(SILVER, w, 2) });
 const band = w => w >= 600 ? 'R' : w >= 500 && w <= 580 ? 'G' : w <= 480 ? 'B' : '-';
 
 // Convex bodies are lists of half planes {nx,ny,d} (n.p <= d) and discs {cx,cy,r}.
@@ -208,8 +184,11 @@ function bodyOf(o) {
     const nx = Math.cos(a + (k + 180) * D), ny = Math.sin(a + (k + 180) * D);
     return { nx, ny, d: nx * o.x + ny * o.y + PRISM / (2 * Math.sqrt(3)) };
   });
-  const off = Math.sqrt(LENS_R ** 2 - (LENS_H / 2) ** 2);
-  return [1, -1].map(s => ({ cx: o.x + s * off * Math.cos(a), cy: o.y + s * off * Math.sin(a), r: LENS_R }));
+  if (o.t === 'tank') return bodyOf({ ...o, t: 'wall' });
+  if (BALLS[o.t] || o.t === 'hole') return [{ cx: o.x, cy: o.y, r: BALLS[o.t] || 2 * MASS }];
+  if (o.t === 'pipe') return [{ cx: o.x, cy: o.y, r: PIPE[0] }, ...[a - Math.PI / 2, a + Math.PI].map(k => ({ nx: Math.cos(k), ny: Math.sin(k), d: Math.cos(k) * o.x + Math.sin(k) * o.y }))];
+  const [r, h] = LENSES[o.t], off = Math.sqrt(r ** 2 - (h / 2) ** 2);
+  return [1, -1].map(s => ({ cx: o.x + s * off * Math.cos(a), cy: o.y + s * off * Math.sin(a), r }));
 }
 function hitBody(parts, x, y, dx, dy) {
   let t0 = -Infinity, t1 = Infinity, n0, n1, p0;
@@ -249,11 +228,33 @@ function hitArc(o, x, y, dx, dy) {
   }
   return null;
 }
+// The other curved mirrors, solved in the mirror's own frame. Only the shaped side is silvered.
+function hitCurve(o, x, y, dx, dy) {
+  const C = CURVES[o.t], c = Math.cos(o.a * D), s = Math.sin(o.a * D), X = (x - o.x) * c + (y - o.y) * s, Y = -(x - o.x) * s + (y - o.y) * c, U = dx * c + dy * s, V = -dx * s + dy * c;
+  let A, B, G;                                     // A t^2 + 2 B t + G = 0
+  if (C.f) { A = U * U; B = X * U + 2 * C.f * V; G = X * X + 4 * C.f * Y; }
+  else { const a = C.a || C.r, b = C.b || C.r, p = a * a, q = b * b, Z = Y + b; A = U * U / p + V * V / q; B = X * U / p + Z * V / q; G = X * X / p + Z * Z / q - 1; }
+  const disc = B * B - A * G; if (disc < 0) return null;
+  const S = Math.sqrt(disc), w = B > 0 ? -B - S : -B + S, roots = [w / A, G / w].sort((a, b) => a - b);
+  for (const t of roots) {
+    if (!(t > 1e-4) || !isFinite(t)) continue;
+    const u = X + U * t, v = Y + V * t;
+    if (Math.abs(u) > C.h || (!C.f && v < -(C.b || C.r))) continue;
+    let nx, ny; if (C.f) { nx = u / (2 * C.f); ny = 1; } else { nx = u / (C.a || C.r) ** 2; ny = (v + (C.b || C.r)) / (C.b || C.r) ** 2; }
+    const l = Math.hypot(nx, ny); nx /= l; ny /= l;
+    const back = (U * nx + V * ny < 0) !== (o.t === 'bulge');   // light from below meets the outside of the curve
+    return { t, n: [nx * c - ny * s, nx * s + ny * c], enter: true, end: back };
+  }
+  return null;
+}
 // Spreading lens: a slab with a round hollow scooped out of each side.
 const hollows = o => [1, -1].map(s => ({ cx: o.x + s * (DIV_T / 2 + DIV_R) * Math.cos(o.a * D), cy: o.y + s * (DIV_T / 2 + DIV_R) * Math.sin(o.a * D), r: DIV_R }));
 function hitSpread(o, x, y, dx, dy) {
   const at = [];
-  for (const p of o.body) { const den = p.nx * dx + p.ny * dy; if (Math.abs(den) > 1e-9) at.push({ t: (p.d - p.nx * x - p.ny * y) / den, n: [p.nx, p.ny] }); }
+  for (const p of o.body) if (p.r) {
+    const ox = x - p.cx, oy = y - p.cy, q = ox * dx + oy * dy, disc = q * q - (ox * ox + oy * oy - p.r * p.r);
+    if (disc > 0) for (const t of [-q - Math.sqrt(disc), -q + Math.sqrt(disc)]) at.push({ t, n: [(ox + dx * t) / p.r, (oy + dy * t) / p.r] });
+  } else { const den = p.nx * dx + p.ny * dy; if (Math.abs(den) > 1e-9) at.push({ t: (p.d - p.nx * x - p.ny * y) / den, n: [p.nx, p.ny] }); }
   for (const p of o.cut) {
     const ox = x - p.cx, oy = y - p.cy, q = ox * dx + oy * dy, disc = q * q - (ox * ox + oy * oy - p.r * p.r);
     if (disc > 0) for (const t of [-q - Math.sqrt(disc), -q + Math.sqrt(disc)]) at.push({ t, n: [(ox + dx * t) / p.r, (oy + dy * t) / p.r] });
@@ -262,10 +263,13 @@ function hitSpread(o, x, y, dx, dy) {
   for (const h of at) if (h.t > 1e-3 && within(o, x + dx * (h.t - 5e-4), y + dy * (h.t - 5e-4)) !== within(o, x + dx * (h.t + 5e-4), y + dy * (h.t + 5e-4))) return h;
   return null;
 }
-// Every piece fits inside a circle of radius 76, so most rays can be ruled out cheaply.
-const strike = (o, x, y, dx, dy) => o.t !== 'wall' && Math.abs((o.x - x) * dy - (o.y - y) * dx) > 76 ? null
-  : FLAT.includes(o.t) ? hitSegment(o, x, y, dx, dy) : o.t === 'bowl' ? hitArc(o, x, y, dx, dy)
-  : o.t === 'spread' ? hitSpread(o, x, y, dx, dy) : hitBody(o.body, x, y, dx, dy);
+// Every piece fits inside a circle, so most rays can be ruled out cheaply.
+const REACH = { dish: 95, oval: 95, pipe: 121 };
+// How far a point is from a piece, at least. Curved light moves in short steps and skips whatever is out of reach.
+const away = (o, x, y) => o.w ? Math.max(o.x - x, x - o.x - o.w, o.y - y, y - o.y - o.h) : Math.max(Math.abs(o.x - x), Math.abs(o.y - y)) - (o.r || REACH[o.t] || 76);
+const strike = (o, x, y, dx, dy) => o.t !== 'wall' && o.t !== 'tank' && Math.abs((o.x - x) * dy - (o.y - y) * dx) > (REACH[o.t] || 76) ? null
+  : CURVES[o.t] ? hitCurve(o, x, y, dx, dy) : FLAT.includes(o.t) ? hitSegment(o, x, y, dx, dy) : o.t === 'bowl' ? hitArc(o, x, y, dx, dy)
+  : o.cut ? hitSpread(o, x, y, dx, dy) : hitBody(o.body, x, y, dx, dy);
 // Coloured glass absorbs the rest of the spectrum, with soft edges. Slanted light crosses more of it, and both faces reflect about 4%.
 const edge = (w, m, s) => 1 / (1 + Math.exp((m - w) / s));
 const tint = (f, w) => .97 * (f === 'R' ? edge(w, 592, 3.5) : f === 'G' ? edge(w, 500, 3.5) * edge(-w, -580, 3.5) : edge(-w, -485, 3.5));
@@ -283,43 +287,76 @@ function hitGoal(g, x, y, dx, dy) {
 const inside = (parts, x, y) => parts.every(p => p.r ? (x - p.cx) ** 2 + (y - p.cy) ** 2 < p.r * p.r : p.nx * x + p.ny * y < p.d);
 const within = (o, x, y) => inside(o.body, x, y) && !(o.cut && o.cut.some(c => (x - c.cx) ** 2 + (y - c.cy) ** 2 < c.r * c.r));
 function makeScene(level, pieces) {
-  const objs = [...(level.walls || []).map(w => ({ t:'wall', ...w })), ...(level.fixed || []), ...pieces].map(o => o.t === 'bowl' || FLAT.includes(o.t) ? o : { ...o, body: bodyOf(o), cut: o.t === 'spread' ? hollows(o) : null });
+  const objs = [...(level.walls || []).map(w => ({ t:'wall', ...w })), ...(level.fixed || []), ...pieces].map(o => o.t === 'bowl' || CURVES[o.t] || FLAT.includes(o.t) ? o : { ...o, body: bodyOf(o), cut: o.t === 'spread' ? hollows(o) : o.t === 'pipe' ? [{ cx: o.x, cy: o.y, r: PIPE[1] }] : null });
   pieces.forEach((p, i) => { objs[objs.length - pieces.length + i] = { ...objs[objs.length - pieces.length + i], bit: 1 << i }; });
-  return { objs, glass: objs.filter(o => GLASS.includes(o.t)), goals: level.goals };
+  return { objs, glass: objs.filter(o => GLASS.includes(o.t)), goals: level.goals,
+    holes: objs.filter(o => o.t === 'hole' && o.y < BH), tanks: objs.filter(o => o.t === 'tank') };
+}
+// ---- places where light curves
+// Sugar tank: pure water at the top, strong syrup at the bottom, so the index grows evenly with depth.
+const SYRUP = .1577;                              // index of 80% sucrose minus index of water
+const syrup = (o, y) => SYRUP * Math.max(0, Math.min(1, (y - o.y) / o.h));
+const turned = (x, y, a) => { const C = Math.cos(a), S = Math.sin(a); return [x * C - y * S, x * S + y * C]; };
+// How sharply the path turns per unit length (positive = towards the ray's right-hand side on screen), and a safe step
+function bending(scene, x, y, dx, dy, w) {
+  let k = 0, step = Infinity, by = null;
+  for (const o of scene.holes) {
+    // exact light paths around a black hole (Schwarzschild): u'' + u = 3 m u^2 is the same as a curvature of 3 m b^3 / r^5
+    const hx = o.x - x, hy = o.y - y, r = Math.hypot(hx, hy), q = 3 * MASS * (dx * hy - dy * hx) ** 3 / r ** 5;
+    k += q; step = Math.min(step, Math.max(.6, Math.min(32, r / 7))); if (Math.abs(q) > 8e-4) by = o;
+  }
+  for (const o of scene.tanks) if (within(o, x + dx * .01, y + dy * .01)) { k += dx * SYRUP / o.h / (at(w).nWater + syrup(o, y)); step = Math.min(step, 12); }   // ray equation: turn = slope of n across the ray / n
+  return { k, step: k ? Math.min(step, .1 / Math.abs(k)) : step, by };
 }
 // Refractive index at a point. Where pieces of glass overlap they act as one block, of the denser kind.
 function indexAt(glass, x, y, w) {
   let n = 1; const m = at(w);
-  for (const g of glass) if (within(g, x, y)) { if (g.t === 'prism') return m.nFlint; n = m.nCrown; }
+  for (const g of glass) if (within(g, x, y)) { const G = madeOf(g.t), k = g.t === 'tank' ? m.nWater + syrup(g, y) : G === FLINT ? m.nFlint : G === WATER ? m.nWater : m.nCrown; if (k > n) n = k; }
   return n;
 }
 // Follows one ray and everything it splits into. Light carries its full polarisation (a Stokes vector): s is the part vibrating upright,
 // out of the board, p the part lying flat in it, and u, v say how the two are linked (u: slanted, v: circular). Unpolarised light has u = v = 0.
 // onSeg(x1, y1, x2, y2, power, leftTheBoard, [s, p, u, v]) gets each straight piece; onGoal(index, power, s, piecesMet, path) gets light that lands on a target.
-const GRID = .92, SHEET = .92, PLATE = .98;      // shares passed by real coated wire grids, polarisers and wave plates
+const GRID = .92, PLATE = .98;      // shares passed by real coated wire grids and wave plates
 function shoot(scene, x0, y0, dx0, dy0, w, p0, onSeg, onGoal, pol, log) {
   const { objs, glass, goals } = scene, faint = p0 * FAINT, k0 = (pol || 0) * D;
   const stack = [pol === undefined ? [x0, y0, dx0, dy0, p0 / 2, p0 / 2, 0, 0, 0, ''] : [x0, y0, dx0, dy0, p0 * Math.cos(k0) ** 2, p0 * Math.sin(k0) ** 2, p0 * Math.sin(2 * k0), 0, 0, '']];
+  const curved = scene.holes.length || scene.tanks.length;
   let budget = 160;
   while (stack.length) {
     let [x, y, dx, dy, s, p, u, v, met, path] = stack.pop();
     while (budget-- > 0) {
       const edge = Math.max(0, Math.min(dx > 0 ? (BW - x) / dx : dx < 0 ? -x / dx : Infinity, dy > 0 ? (BH - y) / dy : dy < 0 ? -y / dy : Infinity));
-      let t = edge, hit = null, ob = null, goal = -1;
+      let t = edge, hit = null, ob = null, goal = -1, bend = null;
+      if (curved) {
+        bend = bending(scene, x, y, dx, dy, w);
+        if (bend.step < Infinity) {                       // measure the curvature halfway along the step, then follow that arc
+          const h = bend.step / 2, b = bend.k * h, [mx, my] = turned(dx, dy, b / 2), [ex, ey] = turned(dx, dy, b);
+          bend.k = bending(scene, x + mx * h, y + my * h, ex, ey, w).k; [dx, dy] = turned(dx, dy, bend.k * h); t = edge - bend.step < .5 ? edge : bend.step; budget += .93; } else bend = null;
+      }
+      let glassy = !bend && glass.length;
       for (const o of objs) {
+        if (bend) { if (away(o, x, y) > t) continue; glassy = glassy || glass.includes(o); }
         const h = strike(o, x, y, dx, dy);
         if (h && h.t < t) { t = h.t; hit = h; ob = o; }
       }
       for (let k = 0; k < goals.length; k++) {
+        if (bend && away(goals[k], x, y) > t) continue;
         const h = hitGoal(goals[k], x, y, dx, dy);
         if (h && h.t < t) { t = h.t; goal = k; }
       }
       const px = x, py = y, scale = k => { s *= k; p *= k; u *= k; v *= k; };
-      if (glass.length && t > .1) { const n = indexAt(glass, x + dx * t / 2, y + dy * t / 2, w); if (n > 1) scale(Math.exp(-(n === now.nFlint ? now.aFlint : now.aCrown) * t)); }
+      if (glassy && t > .1) { const n = indexAt(glass, x + dx * t / 2, y + dy * t / 2, w); if (n > 1) scale(Math.exp(-(n === now.nFlint ? now.aFlint : n === now.nCrown ? now.aCrown : 0) * t)); }
       x += dx * t; y += dy * t;
-      onSeg(px, py, x, y, s + p, goal < 0 && !ob, [s, p, u, v]);
+      const on = bend && !ob && goal < 0 && x > 1e-6 && x < BW - 1e-6 && y > 1e-6 && y < BH - 1e-6;   // nothing here, the path just curves
+      onSeg(px, py, x, y, s + p, goal < 0 && !ob && !on, [s, p, u, v]);
+      if (bend) {
+        [dx, dy] = turned(dx, dy, bend.k * (t - bend.step / 2));
+        if (bend.by) { if (log && !path.includes('hole')) path = (path ? path + ' ' : '') + 'hole' + (bend.by.bit ? '' : '*'); met |= bend.by.bit || 0; }
+      }
       if (goal >= 0) { onGoal(goal, s + p, s, met, path); break; }
-      if (!ob || ob.t === 'wall') break;
+      if (on) continue;
+      if (!ob || ob.t === 'wall' || ob.t === 'hole') break;
       let [nx, ny] = hit.n, c = dx * nx + dy * ny;
       const bx = dx - 2 * c * nx, by = dy - 2 * c * ny;
       met |= ob.bit || 0;
@@ -327,11 +364,7 @@ function shoot(scene, x0, y0, dx0, dy0, w, p0, onSeg, onGoal, pol, log) {
       // a sheet's slanted axis looks mirrored to light arriving from its other side
       const side = c > 0 ? 1 : -1;
       if (ob.t === 'filter') { scale(throughFilter(ob.c, w, Math.abs(c))); path = step(''); }
-      else if (ob.t === 'polar') {
-        // Malus's law: only the part along the axis gets through (0 = upright, 90 = flat)
-        const k = ob.ax * side * D, C = Math.cos(k), S = Math.sin(k), I = SHEET * Math.max(0, C * C * s + S * S * p + C * S * u);
-        s = I * C * C; p = I * S * S; u = I * 2 * C * S; v = 0; path = step('');
-      } else if (ob.t === 'grid') {
+      else if (ob.t === 'grid') {
         // wire grid with upright wires: upright light reflects, flat light passes
         if (s * GRID > faint) stack.push([x, y, bx, by, s * GRID, 0, 0, 0, met, step('<')]);
         s = 0; p *= GRID; u = v = 0; path = step('');
@@ -339,13 +372,6 @@ function shoot(scene, x0, y0, dx0, dy0, w, p0, onSeg, onGoal, pol, log) {
         // quarter-wave plate at 45 degrees: holds one slanted part back by a quarter of a wave
         const q = (s - p) * PLATE, i = (s + p) * PLATE, a = u * PLATE, b = v * PLATE;
         s = (i + side * b) / 2; p = (i - side * b) / 2; u = a; v = -side * q; path = step('');
-      } else if (ob.t === 'quartz') {
-        const k = 2 * quartzTurn(w) * QUARTZ_MM * D, C = Math.cos(k), S = Math.sin(k), q = (s - p) * PLATE, i = (s + p) * PLATE, a = u * PLATE;
-        const Q = q * C - a * S; u = q * S + a * C; v *= PLATE; s = (i + Q) / 2; p = (i - Q) / 2; path = step('');
-      } else if (ob.t === 'dichro') {
-        const [rs, rp, rr, ri, tr, ti] = dichroic(ob.c, w, Math.abs(c));
-        if (s * rs + p * rp > faint) stack.push([x, y, bx, by, s * rs, p * rp, u * rr - v * ri, v * rr + u * ri, met, step('<')]);
-        s *= 1 - rs; p *= 1 - rp; [u, v] = [u * tr - v * ti, v * tr + u * ti]; path = step('');
       } else if (ob.t === 'grating') {
         // grating equation: sin(out) = sin(in) + order x wavelength / spacing, measured along the lines' surface
         if (c < 0) { nx = -nx; ny = -ny; }
@@ -358,7 +384,7 @@ function shoot(scene, x0, y0, dx0, dy0, w, p0, onSeg, onGoal, pol, log) {
           if (first) { first = false; [s, p, u, v] = part; dx = ox; dy = oy; path = way; } else stack.push([x, y, ox, oy, ...part, met, way]);
         }
       }
-      else if (ob.t === 'mirror' || ob.t === 'bowl') {
+      else if (ob.t === 'mirror' || ob.t === 'bowl' || CURVES[ob.t]) {
         if (!hit.enter || hit.end) break;                 // the narrow ends are not silvered
         const m = at(w), k = Math.max(1e-4, Math.abs(c)), [rs, rp] = metal(m.agN, m.agK, k);
         if (u || v) { const [a, b] = metalMix(m.agN, m.agK, k); [u, v] = [u * a - v * b, v * a + u * b]; }
@@ -390,15 +416,19 @@ function shoot(scene, x0, y0, dx0, dy0, w, p0, onSeg, onGoal, pol, log) {
 // Beam brightness across its width: u runs from -1 to 1, with soft edges.
 const profile = (u, wide) => { const t = Math.min(1, (1 - Math.abs(u)) / (wide ? .15 : .8)); return t * t * (3 - 2 * t); };
 
-// A target can ask for a colour (c), for upright or flat light (pol: 'V' or 'H'), or to be kept dark (c: 'X').
+// A target can ask for a colour (c), and for upright or flat light (pol: 'V' or 'H').
 // Every movable piece has to carry some of the light that reaches a target, so a level cannot be won with pieces to spare.
+// The ray leaving a lamp at position u (-1 to 1): across its width, or around its fan of directions
+const emit = (s, u) => { if (s.fan) { const a = (s.a + u * s.fan / 2) * D; return [s.x, s.y, Math.cos(a), Math.sin(a), s.fan >= 360 ? 1 : profile(u, 1)]; }
+  const dx = Math.cos(s.a * D), dy = Math.sin(s.a * D), o = u * (s.w || 8) / 2; return [s.x - dy * o, s.y + dx * o, dx, dy, profile(u, s.w)]; };
+const FEW = WAVES.filter((_, i) => i % 3 === 0);
 function trace(level, pieces, opt = {}) {
   const scene = makeScene(level, pieces), segs = [], got = level.goals.map(() => ({ R:0, G:0, B:0, '-':0, V:0, by: pieces.map(() => 0), via: {} }));
-  const s = level.src, rays = opt.rays || (s.w ? 15 : 7), waves = opt.waves || WAVES, width = s.w || 8, dx = Math.cos(s.a * D), dy = Math.sin(s.a * D);
-  const us = Array.from({ length: rays }, (_, i) => (2 * i + 1) / rays - 1), total = us.reduce((a, u) => a + profile(u, s.w), 0) * waves.length;
+  const s = level.src, rays = opt.rays || (s.fan ? Math.max(31, Math.round(s.fan / 4) | 1) : s.w ? 15 : 7), waves = opt.waves || (s.fan || scene.holes.length || scene.tanks.length ? FEW : WAVES);
+  const us = Array.from({ length: rays }, (_, i) => (2 * i + 1) / rays - 1), total = us.reduce((a, u) => a + emit(s, u)[4], 0) * waves.length;
   for (const w of waves) for (const u of us) {
-    const o = u * width / 2;
-    shoot(scene, s.x - dy * o, s.y + dx * o, dx, dy, w, profile(u, s.w) / total,
+    const [x, y, dx, dy, k] = emit(s, u);
+    shoot(scene, x, y, dx, dy, w, k / total,
       (x1, y1, x2, y2, p, out, sv) => segs.push({ x1, y1, x2, y2, p, w, out, sv, mid: Math.abs(u) < .01 }), (k, p, up, met, path) => {
         const g = got[k]; g[band(w)] += p; g.V += up; for (let i = 0; i < pieces.length; i++) if (met >> i & 1) g.by[i] += p;
         if (opt.log) g.via[path] = (g.via[path] || 0) + p;
@@ -407,40 +437,44 @@ function trace(level, pieces, opt = {}) {
   const sum = e => e.R + e.G + e.B + e['-'];
   const fill = level.goals.map((g, k) => {
     const e = got[k], total = sum(e);
-    if (g.c === 'X') return total <= g.max ? 1 : 0;
     if (!total) return 0;
     if (g.pol && (g.pol === 'V' ? e.V : total - e.V) / total < (g.pure || .9)) return 0;
     if (g.c === 'W') return Math.min(e.R, e.G, e.B) / total < .15 ? 0 : Math.min(1, total / g.need);
     if (g.c === '*') return Math.min(1, total / g.need);
     return e[g.c] / total < (g.hue || .6) ? 0 : Math.min(1, e[g.c] / g.need);
   });
-  const idle = pieces.map((_, i) => i).filter(i => !level.goals.some((g, k) => g.c !== 'X' && got[k].by[i] > .3 * sum(got[k])));
+  const idle = pieces.map((_, i) => i).filter(i => !level.goals.some((g, k) => got[k].by[i] > .3 * sum(got[k])));
   const lit = fill.every(f => f >= 1 - 1e-6);
   return { segs, got, fill, lit, idle, won: lit && !idle.length };
 }
 // Where pieces wait in the tray. With many pieces, the flat ones are stacked three to a column.
 function startPieces(level) {
-  const flatten = ['lens', 'spread'], tall = ['prism', 'block', 'corner', 'rhomb'], cols = [];
+  const flatten = ['lens', 'spread', 'strong', 'weak'], tall = ['prism', 'block', 'wedge', 'crown', 'ball', 'drop', 'dish', 'oval', 'hole'], cols = [];
   for (const p of level.sol) {
     const last = cols[cols.length - 1];
     if (level.sol.length > 5 && !tall.includes(p.t) && last && last.length < 3 && !tall.includes(last[0].t)) last.push(p); else cols.push([p]);
   }
-  return cols.flatMap((col, i) => col.map((p, k) => ({ ...p, x: BW * (i + 1) / (cols.length + 1), y: BH + TRAY / 2 + (p.t === 'prism' ? 12 : 0) + (k - (col.length - 1) / 2) * 34, a: flatten.includes(p.t) ? 90 : p.t === 'rhomb' ? -35.4 : 0 })));
+  return cols.flatMap((col, i) => col.map((p, k) => ({ ...p, x: BW * (i + 1) / (cols.length + 1), y: BH + TRAY / 2 + (p.t === 'prism' || p.t === 'crown' ? 12 : 0) + (k - (col.length - 1) / 2) * 34, a: flatten.includes(p.t) || p.t === 'wedge' ? 90 : 0 })));
 }
 
 // ---- solid pieces: every object is a convex polygon, and nothing may overlap
 const srcHeight = src => Math.max(34, (src.w || 0) + 16);
+const curveY = (t, x) => { const C = CURVES[t]; return C.f ? -x * x / 4 / C.f : (C.b || C.r) * (Math.sqrt(1 - (x / (C.a || C.r)) ** 2) - 1); };
+// A bent rod is not convex, so it is handled as four short pieces
+const outlines = o => o.t !== 'pipe' ? [outline(o.t === 'tank' ? { ...o, t: 'wall' } : o)] : [0, 1, 2, 3].map(i => [[PIPE[1], i], [PIPE[0] + 2, i], [PIPE[0] + 2, i + 1], [PIPE[1], i + 1]].map(([r, k]) => [o.x + r * Math.cos((o.a + k * 22.5) * D), o.y + r * Math.sin((o.a + k * 22.5) * D)]));
 function outline(o) {
   let pts, a = (o.a || 0) * D;
   const ring = (n, f) => Array.from({ length: n }, (_, i) => f(i));
   if (o.t === 'wall') return [[o.x, o.y], [o.x + o.w, o.y], [o.x + o.w, o.y + o.h], [o.x, o.y + o.h]];
   if (o.t === 'goal') return ring(16, i => [o.x + ((o.r || GOAL_R) + 6) * Math.cos(i * Math.PI / 8), o.y + ((o.r || GOAL_R) + 6) * Math.sin(i * Math.PI / 8)]);
+  if (o.t === 'src' && o.fan >= 360 || BALLS[o.t] || o.t === 'hole') { const r = BALLS[o.t] || (o.t === 'hole' ? 3 * MASS + 2 : 13); return ring(16, i => [o.x + r * Math.cos(i * Math.PI / 8), o.y + r * Math.sin(i * Math.PI / 8)]); }
   if (o.t === 'src') { const h = srcHeight(o) / 2; pts = [[-44, -h], [0, -h], [0, h], [-44, h]]; }
   else if (POLY[o.t]) pts = POLY[o.t];
   else if (o.t === 'prism') pts = [-90, 30, 150].map(k => [PRISM / Math.sqrt(3) * Math.cos(k * D), PRISM / Math.sqrt(3) * Math.sin(k * D)]);
-  else if (o.t === 'lens') {
-    const h = Math.asin(LENS_H / 2 / LENS_R), off = LENS_R * Math.cos(h);
-    pts = [...ring(7, i => -h + i * h / 3).map(k => [LENS_R * Math.cos(k) - off, LENS_R * Math.sin(k)]), ...ring(5, i => h - (i + 1) * h / 3).map(k => [off - LENS_R * Math.cos(k), LENS_R * Math.sin(k)])];
+  else if (CURVES[o.t]) pts = ring(9, i => (i / 4 - 1) * CURVES[o.t].h).map(x => [x, curveY(o.t, x)]);
+  else if (LENSES[o.t]) {
+    const [R, H] = LENSES[o.t], h = Math.asin(H / 2 / R), off = R * Math.cos(h);
+    pts = [...ring(7, i => -h + i * h / 3).map(k => [R * Math.cos(k) - off, R * Math.sin(k)]), ...ring(5, i => h - (i + 1) * h / 3).map(k => [off - R * Math.cos(k), R * Math.sin(k)])];
   } else if (o.t === 'bowl') pts = ring(9, i => (i / 4 - 1) * Math.asin(MIRROR / 2 / BOWL_R)).map(k => [BOWL_R * Math.sin(k), BOWL_R * (Math.cos(k) - 1)]);
   else if (o.t === 'block' || o.t === 'spread') { const [w, h] = o.t === 'block' ? [BLOCK_W / 2, BLOCK_H / 2] : [DIV_X, DIV_H / 2]; pts = [[-w, -h], [w, -h], [w, h], [-w, h]]; }
   else pts = [[-MIRROR / 2, -THICK / 2], [MIRROR / 2, -THICK / 2], [MIRROR / 2, THICK / 2], [-MIRROR / 2, THICK / 2]];
@@ -462,7 +496,7 @@ function pushOut(A, B) {
   return best;
 }
 const obstacles = (level, pieces, skip) => [
-  ...(level.walls || []).map(w => outline({ t:'wall', ...w })), ...level.goals.map(g => outline({ ...g, t:'goal' })), ...(level.fixed || []).map(outline),
+  ...(level.walls || []).map(w => outline({ t:'wall', ...w })), ...level.goals.map(g => outline({ ...g, t:'goal' })), ...(level.fixed || []).flatMap(outlines),
   outline({ ...level.src, t:'src' }), ...pieces.filter(q => q !== skip).map(outline)];
 // Slides a piece out of anything it overlaps. Returns false if there is no room for it there.
 function settle(level, pieces, p) {
@@ -482,8 +516,8 @@ const LEVELS = /*LEVELS*/[
   {"name":"Half and half","tip":"A splitter lets half the light through and reflects the rest.","src":{"x":500,"y":60,"a":90},"goals":[{"x":930,"y":250,"c":"W","need":0.44},{"x":80,"y":470,"c":"W","need":0.433}],"walls":[{"x":700,"y":330,"w":20,"h":230},{"x":240,"y":160,"w":20,"h":220}],"sol":[{"t":"splitter","x":500,"y":250,"a":45},{"t":"mirror","x":502.1,"y":472.1,"a":-45}]},
   {"name":"Burning glass","tip":"A lens brings a wide beam to a point. Rays near its rim focus a little early, as in real glass.","src":{"x":60,"y":280,"a":0,"w":100},"goals":[{"x":540.3,"y":280,"c":"W","need":0.804}],"walls":[{"x":498.3,"y":0,"w":12,"h":264},{"x":498.3,"y":296,"w":12,"h":264}],"sol":[{"t":"lens","x":345,"y":280,"a":0}]},
   {"name":"Pinhole","tip":"Focus the light through the gap, then straighten it with a second lens.","src":{"x":60,"y":110,"a":20,"w":80},"goals":[{"x":905.7,"y":417.8,"c":"W","need":0.735,"r":46}],"walls":[{"x":460,"y":0,"w":16,"h":238.5},{"x":460,"y":278.5,"w":16,"h":281.5}],"sol":[{"t":"lens","x":313.7,"y":202.3,"a":20},{"t":"lens","x":622.3,"y":314.6,"a":20}]},
-  {"name":"Rainbow","tip":"Glass slows blue light more than red, so a prism bends it further. Coloured targets only accept their own colour.","src":{"x":60,"y":490,"a":0},"goals":[{"x":416.2,"y":153,"c":"R","need":0.178,"r":14},{"x":398.5,"y":60,"c":"B","need":0.06}],"walls":[],"sol":[{"t":"prism","x":250,"y":475,"a":31}]},
-  {"name":"Fine lines","tip":"A grating has a thousand lines per millimetre. It fans light out to both sides, and here red bends more than blue.","src":{"x":60,"y":280,"a":0},"goals":[{"x":930,"y":280,"c":"W","need":0.176},{"x":565.8,"y":507.7,"c":"R","need":0.055},{"x":731,"y":68.7,"c":"B","need":0.046}],"walls":[],"sol":[{"t":"grating","x":300,"y":280,"a":90}]},
+  {"name":"Rainbow","tip":"Glass bends blue more than red, so a prism spreads white light into its colours.","src":{"x":60,"y":490,"a":0},"goals":[{"x":416.2,"y":153,"c":"R","need":0.178,"r":14},{"x":398.5,"y":60,"c":"B","need":0.06}],"walls":[],"sol":[{"t":"prism","x":250,"y":475,"a":31}]},
+  {"name":"Fine lines","tip":"Thousands of fine lines split light by colour. Here red bends more than blue.","src":{"x":60,"y":280,"a":0},"goals":[{"x":930,"y":280,"c":"W","need":0.176},{"x":565.8,"y":507.7,"c":"R","need":0.055},{"x":731,"y":68.7,"c":"B","need":0.046}],"walls":[],"sol":[{"t":"grating","x":300,"y":280,"a":90}]},
   {"name":"Ghost image","tip":"Clear glass reflects about four percent of the light. That faint copy is enough for one of these targets.","src":{"x":60,"y":430,"a":0},"goals":[{"x":930,"y":450,"c":"W","need":0.791},{"x":318.7,"y":114.9,"c":"W","need":0.043}],"walls":[{"x":640,"y":0,"w":20,"h":437},{"x":640,"y":463,"w":20,"h":97}],"sol":[{"t":"block","x":420,"y":430,"a":130}]},
   {"name":"Three roads","tip":"Two splitters make three beams. The first target needs the most light.","src":{"x":60,"y":90,"a":0},"goals":[{"x":930,"y":90,"c":"W","need":0.44},{"x":930,"y":320,"c":"W","need":0.22},{"x":930,"y":490,"c":"W","need":0.216}],"walls":[{"x":640,"y":170,"w":20,"h":90},{"x":640,"y":390,"w":20,"h":50}],"sol":[{"t":"splitter","x":300,"y":90,"a":30.3},{"t":"splitter","x":430,"y":320,"a":30.3},{"t":"mirror","x":524.6,"y":492.6,"a":30.3}]},
   {"name":"Catch and throw","tip":"Pick one colour out of the fan and send it on.","src":{"x":60,"y":250,"a":0},"goals":[{"x":627.1,"y":65.1,"c":"B","need":0.053},{"x":900,"y":330,"c":"G","need":0.027}],"walls":[{"x":700,"y":170,"w":20,"h":130},{"x":700,"y":440,"w":20,"h":120}],"sol":[{"t":"grating","x":250,"y":250,"a":90},{"t":"mirror","x":501.9,"y":415,"a":10.5}]},
@@ -500,21 +534,21 @@ const LEVELS = /*LEVELS*/[
   {"name":"Through the floor","tip":"Focus the beam through the gap, straighten it, then send it to the far side.","src":{"x":60,"y":100,"a":0,"w":70},"goals":[{"x":860,"y":390.6,"c":"W","need":0.78,"r":50}],"walls":[{"x":0,"y":170.5,"w":581.7,"h":16},{"x":633.7,"y":170.5,"w":366.3,"h":16}],"sol":[{"t":"bowl","x":700,"y":100,"a":-110},{"t":"lens","x":475.9,"y":289.1,"a":140},{"t":"mirror","x":352.1,"y":391.6,"a":70}]},
   {"name":"Green and white","tip":"One target wants a single colour. The other wants all of them back.","src":{"x":60,"y":380,"a":-48},"goals":[{"x":913.6,"y":391.5,"c":"W","need":0.251},{"x":640,"y":510,"c":"G","need":0.078}],"walls":[{"x":330,"y":300,"w":20,"h":140},{"x":700,"y":0,"w":20,"h":240}],"sol":[{"t":"splitter","x":133.6,"y":298.3,"a":21},{"t":"prism","x":265.2,"y":174.5,"a":-19},{"t":"lens","x":611.5,"y":280.1,"a":20.4},{"t":"mirror","x":131.5,"y":512.1,"a":45},{"t":"filter","x":420,"y":510,"a":90,"c":"G"}]},
   {"name":"Grand finale","tip":"Eight pieces, three gaps, three colours.","src":{"x":60,"y":90,"a":0,"w":100},"goals":[{"x":860,"y":90,"c":"R","need":0.08,"r":38},{"x":860,"y":270,"c":"G","need":0.029,"r":38},{"x":860,"y":470,"c":"B","need":0.031,"r":38}],"walls":[{"x":480,"y":0,"w":20,"h":64},{"x":480,"y":116,"w":20,"h":128},{"x":480,"y":296,"w":20,"h":148},{"x":480,"y":496,"w":20,"h":64}],"sol":[{"t":"lens","x":170,"y":90,"a":0},{"t":"spread","x":257,"y":90,"a":0},{"t":"splitter","x":400,"y":90,"a":45},{"t":"splitter","x":400,"y":270,"a":45},{"t":"mirror","x":397.9,"y":472.1,"a":45},{"t":"filter","x":650,"y":90,"a":90,"c":"R"},{"t":"filter","x":650,"y":270,"a":90,"c":"G"},{"t":"filter","x":650,"y":470,"a":90,"c":"B"}]},
-  {"name":"Two kinds of light","tip":"Ordinary light vibrates in every direction. A wire grid reflects the upright part and lets the flat part through.","src":{"x":60,"y":280,"a":0},"goals":[{"x":930,"y":480,"c":"W","pol":"V","need":0.387},{"x":930,"y":90,"c":"W","pol":"H","need":0.374}],"walls":[{"x":480,"y":340,"w":20,"h":90},{"x":800,"y":0,"w":20,"h":40},{"x":800,"y":150,"w":20,"h":270},{"x":560,"y":130,"w":20,"h":110}],"sol":[{"t":"grid","x":280,"y":280,"a":45},{"t":"mirror","x":277.9,"y":482.1,"a":45},{"t":"mirror","x":682.1,"y":282.1,"a":-45},{"t":"mirror","x":677.9,"y":87.9,"a":-45}]},
-  {"name":"The impossible filter","tip":"The bolted sheet only passes flat light and the lamp is upright, so nothing gets through. Yet a third sheet can let it out.","src":{"x":60,"y":110,"a":0,"pol":0},"goals":[{"x":930,"y":110,"c":"W","pol":"V","need":0.425},{"x":860,"y":460,"c":"W","pol":"H","need":0.084}],"walls":[{"x":700,"y":250,"w":20,"h":136},{"x":700,"y":534,"w":20,"h":26},{"x":520,"y":180,"w":20,"h":220}],"sol":[{"t":"splitter","x":300,"y":110,"a":45},{"t":"polar","x":480,"y":460,"a":90,"ax":45},{"t":"mirror","x":297.9,"y":462.1,"a":45}],"fixed":[{"t":"polar","x":710,"y":460,"a":90,"ax":90}]},
-  {"name":"There and back","tip":"A quarter-wave plate turns flat light into a corkscrew. Send it back through and it comes out upright.","src":{"x":60,"y":300,"a":0,"pol":90},"goals":[{"x":900,"y":90,"c":"W","pol":"V","need":0.672}],"walls":[{"x":0,"y":0,"w":330,"h":220},{"x":470,"y":200,"w":530,"h":20},{"x":0,"y":400,"w":1000,"h":20},{"x":640,"y":0,"w":20,"h":60},{"x":640,"y":120,"w":20,"h":80}],"sol":[{"t":"quarter","x":600,"y":300,"a":90},{"t":"mirror","x":803,"y":300,"a":90},{"t":"mirror","x":397.9,"y":87.9,"a":-45}],"fixed":[{"t":"grid","x":400,"y":300,"a":45}]},
-  {"name":"Tilt to tune","tip":"A thin-film mirror reflects by interference. Tilt it and its colour shifts. The red target accepts only the purest red.","src":{"x":60,"y":250,"a":0},"goals":[{"x":390,"y":60,"c":"R","hue":0.78,"need":0.218},{"x":780,"y":500,"c":"B","need":0.218},{"x":930,"y":500,"c":"G","need":0.155}],"walls":[{"x":845,"y":330,"w":20,"h":230},{"x":250,"y":0,"w":20,"h":150},{"x":660,"y":0,"w":340,"h":120}],"sol":[{"t":"dichro","x":600,"y":250,"a":111.1,"c":"R"},{"t":"dichro","x":780,"y":250,"a":45,"c":"B"},{"t":"mirror","x":932.1,"y":247.9,"a":45}],"fixed":[{"t":"filter","x":938,"y":430,"a":0,"c":"G"}]},
-  {"name":"Brewster's angle","tip":"At one special angle, light reflected from glass is purely upright. The V target takes nothing less.","src":{"x":60,"y":330,"a":0},"goals":[{"x":880,"y":150,"c":"W","pol":"V","pure":0.985,"need":0.062},{"x":930,"y":363.1,"c":"W","need":0.721}],"walls":[{"x":600,"y":273.1,"w":20,"h":76},{"x":600,"y":377.1,"w":20,"h":182.89999999999998},{"x":200,"y":0,"w":20,"h":240},{"x":440,"y":150,"w":20,"h":90}],"sol":[{"t":"block","x":420,"y":330,"a":-33.4},{"t":"mirror","x":475.1,"y":47.3,"a":-26.4}]},
-  {"name":"Round the bend","tip":"Inside glass, steep light cannot get out: it reflects without any loss. A right-angle prism can turn light around.","src":{"x":60,"y":203,"a":0},"goals":[{"x":204,"y":500,"c":"W","need":0.735}],"walls":[{"x":0,"y":0,"w":1000,"h":120},{"x":0,"y":236,"w":680,"h":14},{"x":330,"y":330,"w":20,"h":230},{"x":880,"y":120,"w":20,"h":440}],"sol":[{"t":"corner","x":770,"y":243,"a":90},{"t":"corner","x":190,"y":330,"a":135}]},
-  {"name":"Fresnel's rhomb","tip":"In 1817 Fresnel turned slanted light into circular light with nothing but two reflections inside glass.","src":{"x":60,"y":160,"a":0,"pol":45},"goals":[{"x":930,"y":430,"c":"W","pol":"H","need":0.743}],"walls":[{"x":520,"y":0,"w":20,"h":200},{"x":520,"y":252,"w":20,"h":308},{"x":760,"y":0,"w":20,"h":340}],"sol":[{"t":"rhomb","x":300,"y":193.2,"a":0},{"t":"quarter","x":420,"y":226.5,"a":90},{"t":"mirror","x":662.1,"y":224.4,"a":45},{"t":"mirror","x":657.9,"y":432.1,"a":45}]},
-  {"name":"Twisted colours","tip":"Quartz twists upright light, and blue twists about twice as far as red. A wire grid can tell them apart.","src":{"x":60,"y":120,"a":0,"pol":0},"goals":[{"x":930,"y":440,"c":"R","need":0.222},{"x":120,"y":470,"c":"B","need":0.184}],"walls":[{"x":560,"y":240,"w":20,"h":320},{"x":700,"y":0,"w":20,"h":60},{"x":700,"y":170,"w":20,"h":150},{"x":250,"y":250,"w":20,"h":130}],"sol":[{"t":"quartz","x":240,"y":120,"a":90},{"t":"grid","x":420,"y":120,"a":45},{"t":"mirror","x":422.1,"y":472.1,"a":-45},{"t":"mirror","x":832.1,"y":117.9,"a":45},{"t":"mirror","x":827.9,"y":442.1,"a":45}],"fixed":[{"t":"filter","x":896,"y":440,"a":90,"c":"R"}]},
-  {"name":"Focus and sort","tip":"Gather the wide beam, then split it so that each colour slips through its own pinhole.","src":{"x":60,"y":150,"a":0,"w":80},"goals":[{"x":930,"y":430,"c":"R","r":30,"need":0.156},{"x":290,"y":276.1,"c":"B","r":24,"need":0.206}],"walls":[{"x":359.8,"y":0,"w":12,"h":135},{"x":359.8,"y":165,"w":12,"h":51.099999999999994},{"x":0,"y":216.1,"w":275,"h":12},{"x":305,"y":216.1,"w":66.80000000000001,"h":12},{"x":560,"y":330,"w":20,"h":230},{"x":928,"y":368,"w":72,"h":14}],"sol":[{"t":"lens","x":200,"y":150,"a":0},{"t":"dichro","x":290,"y":150,"a":45,"c":"B"},{"t":"lens","x":530.8,"y":150,"a":0},{"t":"mirror","x":662,"y":147.2,"a":23.1}],"fixed":[{"t":"filter","x":891.9,"y":390.4,"a":136.1,"c":"R"}]},
-  {"name":"Nothing lost","tip":"Both targets want upright light, and each wants nearly half the lamp. Turn the wrong half into the right half.","src":{"x":60,"y":280,"a":0},"goals":[{"x":930,"y":90,"c":"W","pol":"V","need":0.356},{"x":930,"y":470,"c":"W","pol":"V","need":0.409}],"walls":[{"x":700,"y":150,"w":20,"h":260},{"x":560,"y":130,"w":140,"h":20},{"x":560,"y":410,"w":140,"h":20},{"x":200,"y":0,"w":20,"h":200},{"x":200,"y":360,"w":20,"h":200}],"sol":[{"t":"grid","x":340,"y":280,"a":45},{"t":"quarter","x":500,"y":280,"a":90},{"t":"mirror","x":623,"y":280,"a":90},{"t":"mirror","x":337.9,"y":472.1,"a":45},{"t":"mirror","x":337.9,"y":87.9,"a":-45}]},
-  {"name":"Silence","tip":"The dark target must get no light. Flat light meets the bolted glass without a trace of reflection. The lamp is upright.","src":{"x":60,"y":250,"a":0,"pol":0},"goals":[{"x":930,"y":433,"c":"W","pol":"H","need":0.658},{"x":700,"y":90,"c":"X","max":0.01,"r":40}],"walls":[{"x":480,"y":0,"w":20,"h":350},{"x":480,"y":460,"w":20,"h":100},{"x":800,"y":0,"w":20,"h":415},{"x":800,"y":451,"w":20,"h":109},{"x":0,"y":0,"w":220,"h":200},{"x":0,"y":300,"w":220,"h":260}],"sol":[{"t":"quarter","x":300,"y":130,"a":0},{"t":"mirror","x":300,"y":57,"a":0},{"t":"mirror","x":297.9,"y":402.1,"a":45}],"fixed":[{"t":"grid","x":300,"y":250,"a":-45},{"t":"block","x":620,"y":400,"a":-33.4}]},
-  {"name":"Four ways","tip":"Two colours, each split into upright and flat.","src":{"x":60,"y":90,"a":0},"goals":[{"x":400,"y":500,"c":"B","pol":"V","need":0.105},{"x":200,"y":500,"c":"B","pol":"H","need":0.105},{"x":860,"y":500,"c":"R","pol":"V","need":0.118},{"x":660,"y":500,"c":"R","pol":"H","need":0.115}],"walls":[{"x":520,"y":190,"w":20,"h":370},{"x":290,"y":410,"w":20,"h":150},{"x":750,"y":410,"w":20,"h":150}],"sol":[{"t":"dichro","x":200,"y":90,"a":45,"c":"B"},{"t":"dichro","x":660,"y":90,"a":45,"c":"R"},{"t":"grid","x":200,"y":290,"a":45},{"t":"grid","x":660,"y":290,"a":45},{"t":"mirror","x":402.1,"y":287.9,"a":45},{"t":"mirror","x":862.1,"y":287.9,"a":45}]},
-  {"name":"Both lanes","tip":"The upper lane only passes flat light, the lower only upright. The target wants both.","src":{"x":60,"y":110,"a":0},"goals":[{"x":680,"y":525,"c":"W","need":0.689}],"walls":[{"x":330,"y":220,"w":200,"h":20},{"x":500,"y":0,"w":20,"h":36},{"x":500,"y":184,"w":20,"h":36},{"x":500,"y":240,"w":20,"h":42},{"x":500,"y":430,"w":20,"h":40},{"x":0,"y":470,"w":650,"h":14},{"x":710,"y":470,"w":290,"h":14},{"x":790,"y":0,"w":20,"h":470}],"sol":[{"t":"grid","x":220,"y":110,"a":45},{"t":"mirror","x":217.9,"y":358.1,"a":45},{"t":"mirror","x":682.1,"y":107.9,"a":45},{"t":"grid","x":680,"y":356,"a":45}],"fixed":[{"t":"polar","x":510,"y":110,"a":90,"ax":90},{"t":"polar","x":510,"y":356,"a":90,"ax":0}]},
-  {"name":"Grand tour","tip":"Sort, twist, sort again, and rescue what is left.","src":{"x":60,"y":100,"a":0},"goals":[{"x":930,"y":480,"c":"R","need":0.104},{"x":930,"y":250,"c":"B","need":0.083},{"x":480,"y":480,"c":"W","pol":"H","need":0.076}],"walls":[{"x":560,"y":220,"w":20,"h":340},{"x":780,"y":330,"w":220,"h":20}],"sol":[{"t":"grid","x":240,"y":100,"a":45},{"t":"polar","x":240,"y":280,"a":0,"ax":45},{"t":"quartz","x":420,"y":100,"a":90},{"t":"grid","x":680,"y":100,"a":45},{"t":"mirror","x":237.9,"y":482.1,"a":45},{"t":"mirror","x":677.9,"y":482.1,"a":45},{"t":"mirror","x":932.1,"y":97.9,"a":45}],"fixed":[{"t":"polar","x":360,"y":480,"a":90,"ax":90},{"t":"filter","x":860,"y":480,"a":90,"c":"R"}]},
-  {"name":"Last light","tip":"Rescue the flat half, then share everything out. One corner must stay dark.","src":{"x":60,"y":280,"a":0},"goals":[{"x":930,"y":60,"c":"R","pol":"V","need":0.097},{"x":700,"y":500,"c":"B","pol":"V","need":0.096},{"x":520,"y":500,"c":"W","pol":"H","need":0.076},{"x":900,"y":280,"c":"X","max":0.004,"r":30}],"walls":[{"x":180,"y":0,"w":20,"h":180},{"x":600,"y":300,"w":20,"h":260},{"x":480,"y":110,"w":20,"h":70},{"x":790,"y":130,"w":20,"h":110}],"sol":[{"t":"quarter","x":420,"y":280,"a":90},{"t":"mirror","x":543,"y":280,"a":90},{"t":"mirror","x":297.9,"y":57.9,"a":-45},{"t":"dichro","x":700,"y":60,"a":45,"c":"B"},{"t":"polar","x":300,"y":400,"a":0,"ax":45},{"t":"mirror","x":297.9,"y":502.1,"a":45}],"fixed":[{"t":"grid","x":300,"y":280,"a":45},{"t":"polar","x":420,"y":500,"a":90,"ax":90},{"t":"filter","x":870,"y":72,"a":90,"c":"R"}]}
+  {"name":"Satellite dish","tip":"A parabola sends every ray of a wide beam to one point. Aim it squarely or the point smears.","src":{"x":60,"y":110,"a":0,"w":90},"goals":[{"x":520,"y":366,"c":"W","r":9,"need":0.525}],"walls":[{"x":507,"y":340,"w":26,"h":8},{"x":700,"y":0,"w":20,"h":560},{"x":240,"y":220,"w":20,"h":340}],"sol":[{"t":"mirror","x":520,"y":105.8,"a":45},{"t":"dish","x":520,"y":476,"a":0}]},
+  {"name":"Flashlight","tip":"A bulb shines every way at once. Put it at the focus of a dish and half the glow becomes a beam.","src":{"x":190,"y":280,"a":0,"fan":360},"goals":[{"x":900,"y":280,"c":"W","r":22,"need":0.134}],"walls":[{"x":778,"y":0,"w":20,"h":266},{"x":778,"y":294,"w":20,"h":266}],"sol":[{"t":"dish","x":80,"y":280,"a":90},{"t":"weak","x":470,"y":280,"a":0}]},
+  {"name":"Two foci","tip":"Light that leaves one focus of an ellipse always lands on the other, whichever way it goes.","src":{"x":340,"y":280,"a":0,"fan":360},"goals":[{"x":660,"y":280,"c":"W","need":0.165}],"walls":[{"x":490,"y":215,"w":20,"h":130},{"x":780,"y":60,"w":20,"h":440},{"x":180,"y":60,"w":20,"h":440}],"sol":[{"t":"oval","x":500,"y":400,"a":0},{"t":"oval","x":500,"y":160,"a":180}]},
+  {"name":"Telescope","tip":"A weak lens and a strong one make a telescope: wide light in, a narrow bright beam out.","src":{"x":60,"y":130,"a":0,"w":110},"goals":[{"x":780,"y":520,"c":"W","r":22,"need":0.699}],"walls":[{"x":0,"y":300,"w":750,"h":20},{"x":810,"y":300,"w":190,"h":20},{"x":0,"y":420,"w":750,"h":20},{"x":810,"y":420,"w":190,"h":20}],"sol":[{"t":"weak","x":160,"y":130,"a":0},{"t":"strong","x":571,"y":130,"a":0},{"t":"mirror","x":782.1,"y":127.9,"a":45}]},
+  {"name":"Organ pipes","tip":"A thin beam has to fill three narrow tubes at once. Spread it, then straighten it.","src":{"x":60,"y":120,"a":0,"w":14},"goals":[{"x":950,"y":92,"c":"W","r":8,"need":0.109},{"x":950,"y":120,"c":"W","r":8,"need":0.135},{"x":950,"y":148,"c":"W","r":8,"need":0.109}],"walls":[{"x":700,"y":0,"w":230,"h":75},{"x":700,"y":165,"w":230,"h":395},{"x":700,"y":103,"w":230,"h":6},{"x":700,"y":131,"w":230,"h":6}],"sol":[{"t":"ball","x":200,"y":120,"a":0},{"t":"weak","x":579,"y":120,"a":0}]},
+  {"name":"Raindrop","tip":"One bounce inside a drop sends light back at 42 degrees: a rainbow. Its light vibrates upright.","src":{"x":60,"y":90,"a":0,"w":4},"goals":[{"x":151.3,"y":313.7,"c":"R","pol":"V","r":9,"need":0.012},{"x":122.1,"y":329.1,"c":"B","pol":"V","r":9,"need":0.009}],"walls":[{"x":300,"y":130,"w":300,"h":20}],"sol":[{"t":"drop","x":880,"y":135.7,"a":0},{"t":"mirror","x":551.2,"y":492.9,"a":-9.6}]},
+  {"name":"Bulge","tip":"The outside of a curved mirror spreads light. It can straighten a beam that is closing in.","src":{"x":60,"y":110,"a":0,"w":120},"goals":[{"x":930,"y":439.4,"c":"W","r":22,"need":0.652}],"walls":[{"x":0,"y":250,"w":404.6,"h":20},{"x":452.6,"y":250,"w":1000,"h":20},{"x":700,"y":330,"w":20,"h":79.4},{"x":700,"y":469.4,"w":20,"h":90.60000000000002}],"sol":[{"t":"weak","x":170,"y":110,"a":0},{"t":"bulge","x":430,"y":110,"a":45},{"t":"mirror","x":425,"y":441.5,"a":45.2}]},
+  {"name":"Light pipe","tip":"A glass rod traps light, even round a bend. At the far end it comes out spreading.","src":{"x":60,"y":100,"a":0,"w":90},"goals":[{"x":545,"y":515,"c":"W","r":26,"need":0.392}],"walls":[{"x":150,"y":190,"w":370,"h":20},{"x":566,"y":190,"w":434,"h":20},{"x":566,"y":0,"w":20,"h":190}],"sol":[{"t":"lens","x":272,"y":100,"a":0},{"t":"ball","x":545,"y":270,"a":0}],"fixed":[{"t":"pipe","x":440,"y":205,"a":-90}]},
+  {"name":"Syrup","tip":"Light curves towards the thicker syrup at the bottom, as it curves towards cooler air in a mirage.","src":{"x":60,"y":60,"a":90},"goals":[{"x":905,"y":70,"c":"W","r":18,"need":0.721}],"walls":[{"x":490,"y":0,"w":20,"h":225},{"x":490,"y":335,"w":20,"h":225},{"x":490,"y":274,"w":20,"h":61},{"x":490,"y":225,"w":20,"h":14},{"x":200,"y":327,"w":600,"h":8},{"x":130,"y":0,"w":20,"h":250},{"x":130,"y":410,"w":20,"h":150}],"sol":[{"t":"mirror","x":58.4,"y":374.5,"a":32},{"t":"mirror","x":900.6,"y":353.7,"a":-31.5}],"fixed":[{"t":"tank","x":200,"y":225,"w":600,"h":110}]},
+  {"name":"Dollond's trick","tip":"One prism smears white light into colours. A heavier wedge, turned the other way, undoes that.","src":{"x":60,"y":90,"a":0},"goals":[{"x":958,"y":406.9,"c":"W","r":8,"need":0.649}],"walls":[{"x":718.6,"y":0,"w":20,"h":291.6},{"x":718.6,"y":327.6,"w":20,"h":232.4}],"sol":[{"t":"crown","x":250,"y":90,"a":18},{"t":"wedge","x":314.7,"y":123.6,"a":182.5}]},
+  {"name":"Brewster's angle","tip":"At one special angle, light reflected from glass is purely upright. The marked target needs that.","src":{"x":60,"y":330,"a":0},"goals":[{"x":880,"y":150,"c":"W","pol":"V","pure":0.985,"need":0.062},{"x":930,"y":363.1,"c":"W","need":0.721}],"walls":[{"x":600,"y":273.1,"w":20,"h":76},{"x":600,"y":377.1,"w":20,"h":182.89999999999998},{"x":200,"y":0,"w":20,"h":240},{"x":440,"y":150,"w":20,"h":90}],"sol":[{"t":"block","x":420,"y":330,"a":-33.4},{"t":"mirror","x":475.1,"y":47.3,"a":-26.4}]},
+  {"name":"There and back","tip":"A quarter-wave plate turns flat light into a corkscrew. Send it back through and it is upright.","src":{"x":60,"y":300,"a":0,"pol":90},"goals":[{"x":900,"y":90,"c":"W","pol":"V","need":0.672}],"walls":[{"x":0,"y":0,"w":330,"h":220},{"x":470,"y":200,"w":530,"h":20},{"x":0,"y":400,"w":840,"h":20},{"x":640,"y":0,"w":20,"h":60},{"x":640,"y":120,"w":20,"h":80}],"sol":[{"t":"quarter","x":600,"y":300,"a":90},{"t":"mirror","x":803,"y":300,"a":90},{"t":"mirror","x":397.9,"y":87.9,"a":-45}],"fixed":[{"t":"grid","x":400,"y":300,"a":45}]},
+  {"name":"Gravity","tip":"Mass bends light. Put the black hole near the beam, but too close and nothing comes back.","src":{"x":60,"y":90,"a":0,"w":4},"goals":[{"x":930,"y":120,"c":"W","r":26,"need":0.568}],"walls":[{"x":600,"y":0,"w":20,"h":260},{"x":200,"y":300,"w":200,"h":20}],"sol":[{"t":"hole","x":400,"y":200,"a":0},{"t":"mirror","x":740.5,"y":443,"a":-4.4}]},
+  {"name":"Slingshot","tip":"Two black holes, one beam. Each pulls on the light all the way across, so move them together.","src":{"x":60,"y":90,"a":0,"w":2},"goals":[{"x":930,"y":470,"c":"W","r":30,"need":0.673}],"walls":[{"x":590,"y":0,"w":20,"h":305},{"x":590,"y":395,"w":20,"h":165},{"x":800,"y":300,"w":20,"h":126},{"x":800,"y":502,"w":20,"h":58},{"x":820,"y":412,"w":180,"h":14}],"sol":[{"t":"hole","x":330,"y":200,"a":0},{"t":"hole","x":740,"y":350,"a":0}]},
+  {"name":"Everything bends","tip":"Narrow the beam, sort it into upright and flat, and let gravity turn it. The hole moves both beams.","src":{"x":60,"y":90,"a":0,"w":60},"goals":[{"x":600.3,"y":515,"c":"W","pol":"V","r":26,"need":0.295},{"x":879.1,"y":500,"c":"W","pol":"H","r":22,"need":0.302}],"walls":[{"x":340,"y":0,"w":245,"h":34},{"x":340,"y":146,"w":245,"h":20},{"x":300,"y":380,"w":325,"h":20},{"x":705,"y":290,"w":55,"h":20},{"x":760,"y":290,"w":20,"h":270}],"sol":[{"t":"weak","x":130,"y":90,"a":0},{"t":"strong","x":549,"y":90,"a":0},{"t":"mirror","x":872.2,"y":135.7,"a":47.2},{"t":"hole","x":555,"y":310,"a":0}],"fixed":[{"t":"grid","x":650,"y":90,"a":45}]}
 ]/*END LEVELS*/;
 // END CORE
 
@@ -535,7 +569,7 @@ const waveRGB = w => SPECTRUM[Math.max(0, Math.min(300, Math.round(w - 400)))];
 
 // Light renderer. Thousands of random rays are added up in a floating point buffer, then developed like a photograph.
 // The picture keeps refining for a moment whenever nothing is moving. Returns null without WebGL2 float support.
-const EXPOSURE = s => s.w ? .62 : 5;      // wide beams end up focused, so they start dimmer
+const EXPOSURE = s => s.fan ? 1.1 : s.w ? .62 : 5;      // wide beams end up focused, so they start dimmer
 const light = (() => {
   const c = document.createElement('canvas'), gl = c.getContext('webgl2', { alpha: false, antialias: false });
   // many phones only support half-precision buffers: those collect fewer rays before the picture is finished
@@ -611,7 +645,7 @@ const light = (() => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     },
     add(ms) {
-      const width = src.w || 8, dx = Math.cos(src.a * D), dy = Math.sin(src.a * D), pxPerUnit = c.width / BW, end = performance.now() + ms;
+      const width = src.fan ? src.fan * .35 : src.w || 8, pxPerUnit = c.width / BW, end = performance.now() + ms;
       let n = 0;
       const batch = () => {
         if (!n) return;
@@ -619,17 +653,17 @@ const light = (() => {
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, c.width, c.height);
         gl.useProgram(lines); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.drawArrays(gl.LINES, 0, n); n = 0;
       };
-      for (let i = 0; count < LIMIT && (i < 600 || (i & 63) || performance.now() < end); i++) {
+      for (let i = 0; count < LIMIT && (i < (scene.holes.length || scene.tanks.length ? 192 : 600) || (i & 63) || performance.now() < end); i++) {
         // evenly spread quasi-random samples over beam width and wavelength
         const u = (count * .7548776662 % 1) * 2 - 1, w = 400 + (count * .5698402910 % 1) * 300; count++;
-        const [r, g, b] = waveRGB(w), o = u * width / 2;
-        shoot(scene, src.x - dy * o, src.y + dx * o, dx, dy, w, profile(u, src.w), (x1, y1, x2, y2, p) => {
+        const [r, g, b] = waveRGB(w), [x0, y0, dx, dy, k0] = emit(src, u);
+        shoot(scene, x0, y0, dx, dy, w, k0, (x1, y1, x2, y2, p) => {
           const lx = Math.abs(x2 - x1), ly = Math.abs(y2 - y1), len = Math.max(lx, ly);
           if (len < 1e-3 || n > MAX * 2 - 2) return;
           const k = p * pxPerUnit * Math.hypot(lx, ly) / len;   // slanted lines cover fewer pixels per unit length
           for (const [x, y] of [[x1, y1], [x2, y2]]) { const j = n++ * 5; data[j] = x; data[j + 1] = y; data[j + 2] = r * k; data[j + 3] = g * k; data[j + 4] = b * k; }
         }, () => {});
-        if (n > MAX * 2 - 400) batch();
+        if (n > MAX * 2 - 4000) batch();
       }
       batch();
       gl.disable(gl.BLEND); gl.bindVertexArray(empty);
@@ -652,16 +686,19 @@ function refine() {
 let sized = false;                       // true once the light renderer matches the board size
 let li = 0, pieces = [], sel = -1, drag = null, motion = null, wonAt = 0, result, scale = 1, upright = false, touch = matchMedia('(pointer: coarse)').matches, hints = 0, wasWon = false;
 let done = new Set();
-// Levels 1-16 were rebuilt, so marks from the older save only count from level 17 on.
-try { const s = localStorage.getItem('light-bender-3'); done = new Set(s ? JSON.parse(s) : JSON.parse(localStorage.getItem('light-bender-2') || '[]').filter(i => i > 15)); } catch (e) {}
-const save = () => { try { localStorage.setItem('light-bender-3', JSON.stringify([...done])); } catch (e) {} };
+// Levels have been rebuilt twice, so marks from older saves only count for the levels that stayed the same.
+try {
+  const old = (k, from) => JSON.parse(localStorage.getItem(k) || '[]').filter(i => i >= from && i < 24), s = localStorage.getItem('light-bender-4');
+  done = new Set(s ? JSON.parse(s) : localStorage.getItem('light-bender-3') ? old('light-bender-3', 0) : old('light-bender-2', 16));
+} catch (e) {}
+const save = () => { try { localStorage.setItem('light-bender-4', JSON.stringify([...done])); } catch (e) {} };
 
 function load(i) {
   li = i; document.body.classList.remove('picking'); $('more').setAttribute('aria-expanded', 'false'); sel = -1; fingers.clear(); hints = 0; drag = null; motion = null; wasWon = false; pieces = startPieces(LEVELS[i]);
   say(touch && TOUCH_TIPS[i] || LEVELS[i].tip); refresh();
 }
 const TOUCH_TIPS = ['Drag the mirror into the beam. Turn it with the round handle, two fingers, or the buttons below.', 'Light leaves a mirror at the same angle it arrived. Tap the turn buttons for small steps.'];
-const nameOf = p => ({ grating:'diffraction grating', spread:'spreading lens', bowl:'curved mirror', block:'glass block', corner:'right-angle prism', rhomb:"Fresnel's rhomb", polar:'polarising sheet', grid:'wire grid', quarter:'quarter-wave plate', quartz:'quartz plate', dichro: { R:'red', B:'blue' }[p.c] + ' thin-film mirror', filter: { R:'red', G:'green', B:'blue' }[p.c] + ' filter' })[p.t] || p.t;
+const nameOf = p => ({ grating:'diffraction grating', spread:'spreading lens', bowl:'curved mirror', block:'glass block', grid:'wire grid', quarter:'quarter-wave plate', strong:'strong lens', weak:'weak lens', ball:'glass ball', drop:'water drop', dish:'parabolic mirror', oval:'elliptical mirror', bulge:'bulging mirror', crown:'light-glass prism', wedge:'heavy-glass wedge', hole:'black hole', filter: { R:'red', G:'green', B:'blue' }[p.c] + ' filter' })[p.t] || p.t;
 const say = t => { $('hintText').textContent = t; };
 function refresh() {
   result = trace(LEVELS[li], pieces);
@@ -692,13 +729,18 @@ function shape(p) {
   else if (p.t === 'prism') {
     const R = PRISM / Math.sqrt(3);
     [-90, 30, 150].forEach(k => ctx.lineTo(R * Math.cos(k * D), R * Math.sin(k * D))); ctx.closePath();
-  } else {
-    const h = Math.asin(LENS_H / 2 / LENS_R), off = LENS_R * Math.cos(h);
-    ctx.arc(-off, 0, LENS_R, -h, h); ctx.arc(off, 0, LENS_R, Math.PI - h, Math.PI + h); ctx.closePath();
+  } else if (BALLS[p.t]) ctx.arc(0, 0, BALLS[p.t], 0, 7);
+  else if (p.t === 'hole') ctx.arc(0, 0, 2 * MASS, 0, 7);
+  else if (CURVES[p.t]) { const h = CURVES[p.t].h; for (let x = -h; x <= h; x += h / 20) ctx.lineTo(x, curveY(p.t, x)); }
+  else if (p.t === 'pipe') { ctx.arc(0, 0, PIPE[0], 0, Math.PI / 2); ctx.arc(0, 0, PIPE[1], Math.PI / 2, 0, true); ctx.closePath(); }
+  else {
+    const [R, H] = LENSES[p.t], h = Math.asin(H / 2 / R), off = R * Math.cos(h);
+    ctx.arc(-off, 0, R, -h, h); ctx.arc(off, 0, R, Math.PI - h, Math.PI + h); ctx.closePath();
   }
 }
 // ---- drawing pieces
 function drawPiece(p, ghost) {
+  if (p.t === 'tank') return drawTank(p);
   ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.a * D); shape(p);
   const line = (w, c) => { ctx.lineWidth = w; ctx.strokeStyle = c; ctx.stroke(); };
   if (ghost) { ctx.setLineDash([5, 6]); line(2, '#ffd34d'); }
@@ -706,59 +748,73 @@ function drawPiece(p, ghost) {
   else if (p.t === 'splitter') { line(THICK, '#3d434b'); ctx.setLineDash([8, 7]); line(2.5, '#e6ebf2'); }
   else if (p.t === 'grating') { line(THICK + 2, '#5b626c'); ctx.setLineDash([1.5, 2.5]); line(THICK + 2, '#dfe6ef'); }
   else if (p.t === 'filter') { line(THICK + 1, GOAL_COLOR[p.c]); }
-  else if (p.t === 'polar') { line(THICK + 2, '#6d7480'); badge(p, 'line', p.ax); }
   else if (p.t === 'grid') { line(THICK + 2, '#4b5058'); ctx.setLineDash([2, 6]); line(THICK + 2, '#ffe9b0'); }
-  else if (p.t === 'quarter') { line(THICK + 2, '#b98cff'); badge(p, 'turn'); }
-  else if (p.t === 'quartz') { line(THICK + 6, '#58c7d8'); line(2, '#eafcff'); }
-  else if (p.t === 'dichro') { line(THICK + 2, GOAL_COLOR[p.c]); line(2.5, '#fff'); }
+  else if (p.t === 'quarter') { line(THICK + 2, '#b98cff'); badge(p); }
+  else if (CURVES[p.t]) {                                  // dark back, bright silvered side
+    line(THICK + 1, '#5d646e'); ctx.translate(0, p.t === 'bulge' ? 3 : -3); line(2.5, '#f4f6f9');
+  } else if (p.t === 'hole') {                             // the horizon, and the circle where light itself can orbit
+    ctx.fillStyle = '#000'; ctx.fill(); line(2, '#ffb45e'); ctx.beginPath(); ctx.arc(0, 0, 3 * MASS, 0, 7); ctx.setLineDash([3, 6]); line(1.5, 'rgba(255,180,94,.6)');
+  }
+  else if (p.t === 'drop') { ctx.fillStyle = 'rgba(90,170,255,.16)'; ctx.fill(); line(1.5, 'rgba(150,205,255,.9)'); }
+  else if (p.t === 'wedge') { ctx.fillStyle = 'rgba(255,205,130,.2)'; ctx.fill(); ctx.lineJoin = 'round'; line(1.5, 'rgba(255,225,175,.9)'); }
   else { ctx.fillStyle = 'rgba(190,210,235,.12)'; ctx.fill(); ctx.lineJoin = 'round'; line(1.5, 'rgba(225,235,248,.8)'); }
   ctx.restore();
 }
 // Runs f with x, y as the centre and the screen's own up direction, whichever way the board is turned
 function level2D(x, y, f) { ctx.save(); ctx.translate(x, y); if (upright) ctx.rotate(Math.PI / 2); ctx.setLineDash([]); ctx.lineCap = 'round'; f(); ctx.restore(); }
-// How light vibrates, seen along the beam: | upright, - flat, / slanted, a circle for circular light
+// How light vibrates, seen along the beam: | upright, - flat, a circle for circular light
 function vibration(kind, r, ax) {
   ctx.beginPath();
   if (kind === 'line') { const a = ax * D, c = r * Math.sin(a), s = r * Math.cos(a); ctx.moveTo(-c, s); ctx.lineTo(c, -s); }
   else { ctx.arc(0, 0, r * .8, -.3, 4.9); ctx.moveTo(r * .8 - 4, -r * .3 - 3); ctx.lineTo(r * .8, -r * .22 + 1); ctx.lineTo(r * .8 + 4, -r * .3 - 3); }
   ctx.stroke();
 }
-// A small dial in the middle of a sheet shows what it does
-function badge(p, kind, ax) {
+// A small dial in the middle of the quarter-wave plate shows what it does
+function badge(p) {
   ctx.setLineDash([]); ctx.rotate(-p.a * D);
   level2D(0, 0, () => {
     ctx.beginPath(); ctx.arc(0, 0, 12, 0, 7); ctx.fillStyle = '#15171b'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#aab2be'; ctx.stroke();
-    ctx.lineWidth = 2.5; ctx.strokeStyle = '#fff'; vibration(kind, 8, ax);
+    ctx.lineWidth = 2.5; ctx.strokeStyle = '#fff'; vibration('turn', 8);
   });
+}
+// The syrup gets darker where there is more sugar
+function drawTank(o) {
+  const g = ctx.createLinearGradient(0, o.y, 0, o.y + o.h);
+  g.addColorStop(0, 'rgba(120,170,220,.10)'); g.addColorStop(1, 'rgba(225,150,60,.34)');
+  ctx.fillStyle = g; ctx.fillRect(o.x, o.y, o.w, o.h); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(225,235,248,.55)'; ctx.strokeRect(o.x, o.y, o.w, o.h);
 }
 // Bolted pieces cannot be moved
 function drawBolts(p) {
-  const half = FLAT.includes(p.t) || p.t === 'mirror' ? 62 : 0, c = Math.cos(p.a * D), s = Math.sin(p.a * D);
-  const at = half ? [[-half, 0], [half, 0]] : [[-BLOCK_W / 2 + 10, -BLOCK_H / 2 + 10], [BLOCK_W / 2 - 10, BLOCK_H / 2 - 10]];
+  if (!FLAT.includes(p.t)) return;
+  const c = Math.cos(p.a * D), s = Math.sin(p.a * D), at = [[-62, 0], [62, 0]];
   for (const [x, y] of at) { ctx.beginPath(); ctx.arc(p.x + x * c - y * s, p.y + x * s + y * c, 5.5, 0, 7); ctx.fillStyle = '#9aa1ab'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#1a1c20'; ctx.stroke(); }
 }
 // Small marks along the beams show the polarisation. One white mark if red, green and blue agree, otherwise one for each.
-const polarLevel = l => l.src.pol !== undefined || l.goals.some(g => g.pol) || [...l.sol, ...(l.fixed || [])].some(p => ['polar', 'grid', 'quarter', 'quartz'].includes(p.t));
+const polarLevel = l => l.src.pol !== undefined || l.goals.some(g => g.pol) || [...l.sol, ...(l.fixed || [])].some(p => ['grid', 'quarter'].includes(p.t));
 function drawVibrations() {
-  const mids = result.segs.filter(q => q.mid && q.p * 31 * 7 > .12 && Math.hypot(q.x2 - q.x1, q.y2 - q.y1) > 70 && [450, 550, 650].includes(q.w));
+  const curved = pieces.some(p => p.t === 'hole' && p.y < BH), far = (o, x, y) => Math.hypot(o.x - x, o.y - y);
+  const mids = result.segs.filter(q => q.mid && q.p * 31 * 7 > .12 && Math.hypot(q.x2 - q.x1, q.y2 - q.y1) > (curved ? 8 : 70) && [450, 550, 650].includes(q.w));
   const spots = [];
   for (const q of mids) {
     const [s, p, u, v] = q.sv, I = s + p, lin = Math.hypot(s - p, u) / I, circ = Math.abs(v) / I;
     if (Math.hypot(lin, circ) < .75) continue;
-    const kind = circ > .8 ? 'turn' : 'line', ax = Math.atan2(u, s - p) / D / 2, x = (q.x1 + q.x2) / 2, y = (q.y1 + q.y2) / 2;
+    const kind = circ > .8 ? 'turn' : 'line', ax = Math.atan2(u, s - p) / D / 2, l = Math.hypot(q.x2 - q.x1, q.y2 - q.y1), ux = (q.x2 - q.x1) / l, uy = (q.y2 - q.y1) / l;
+    const shift = curved ? 0 : 17, x = (q.x1 + q.x2) / 2 + ux * shift, y = (q.y1 + q.y2) / 2 + uy * shift;      // set off to one side, so there-and-back beams don't share a mark
     if (pieces.some(o => Math.hypot(o.x - x, o.y - y) < 26)) continue;
-    const near = spots.find(o => Math.hypot(o.x - x, o.y - y) < 24);
-    if (near) near.m.push({ w: q.w, kind, ax }); else spots.push({ x, y, dx: (q.x2 - q.x1), dy: (q.y2 - q.y1), m: [{ w: q.w, kind, ax }] });
+    const near = spots.find(o => far(o, x, y) < 24 && o.dx * ux + o.dy * uy > 0);
+    if (curved && !near && (spots.some(o => far(o, x, y) < 130) || LEVELS[li].goals.some(g => far(g, x, y) < 45))) continue;
+    if (near) near.m.push({ w: q.w, kind, ax }); else spots.push({ x, y, dx: ux, dy: uy, m: [{ w: q.w, kind, ax }] });
   }
   for (const o of spots) {
-    const a = o.m[0], agree = o.m.every(b => b.kind === a.kind && (a.kind === 'turn' || Math.abs(Math.sin((a.ax - b.ax) * D)) < .2)), l = Math.hypot(o.dx, o.dy);
+    const a = o.m[0], agree = o.m.every(b => b.kind === a.kind && (a.kind === 'turn' || Math.abs(Math.sin((a.ax - b.ax) * D)) < .2));
     const marks = agree ? [{ ...a, col: '#fff' }] : o.m.slice(0, 3).map(b => ({ ...b, col: b.w === 450 ? GOAL_COLOR.B : b.w === 550 ? GOAL_COLOR.G : GOAL_COLOR.R }));
-    marks.forEach((b, i) => { const k = (i - (marks.length - 1) / 2) * 26; level2D(o.x + o.dx / l * k, o.y + o.dy / l * k, () => {
+    marks.forEach((b, i) => { const k = (i - (marks.length - 1) / 2) * 26; level2D(o.x + o.dx * k, o.y + o.dy * k, () => {
       ctx.beginPath(); ctx.arc(0, 0, 12, 0, 7); ctx.fillStyle = 'rgba(0,0,0,.82)'; ctx.fill(); ctx.lineWidth = 2.4; ctx.strokeStyle = b.col; vibration(b.kind, 8, b.ax); }); });
   }
 }
 function drawWall(w) { ctx.fillStyle = '#3a3a3a'; ctx.fillRect(w.x, w.y, w.w, w.h); }
 function drawLamp(s) {
+  if (s.fan) { ctx.beginPath(); ctx.arc(s.x, s.y, 9, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = '#555'; ctx.stroke(); return; }
   ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(s.a * D);
   const h = srcHeight(s); ctx.fillStyle = '#555'; ctx.fillRect(-44, -h / 2, 44, h);
   ctx.fillStyle = '#fff'; ctx.fillRect(-3, -(s.w || 8) / 2, 3, s.w || 8); ctx.restore();
@@ -766,10 +822,6 @@ function drawLamp(s) {
 }
 function drawGoal(g, f, i) {
   const r = g.r || GOAL_R, col = GOAL_COLOR[g.c], on = f >= 1, T = 2 * Math.PI;
-  if (g.c === 'X') {                                       // must stay dark
-    ctx.beginPath(); ctx.arc(g.x, g.y, r, 0, T); ctx.fillStyle = on ? '#000' : '#5a1712'; ctx.fill(); ctx.setLineDash([6, 5]); ctx.lineWidth = 3; ctx.strokeStyle = on ? '#8a8f98' : '#ff5140'; ctx.stroke(); ctx.setLineDash([]);
-    const k = r * .38; ctx.beginPath(); ctx.moveTo(g.x - k, g.y - k); ctx.lineTo(g.x + k, g.y + k); ctx.moveTo(g.x + k, g.y - k); ctx.lineTo(g.x - k, g.y + k); ctx.stroke(); return;
-  }
   ctx.beginPath(); ctx.arc(g.x, g.y, r, 0, T); ctx.fillStyle = on ? col : '#000'; ctx.fill();
   ctx.lineWidth = 3; ctx.strokeStyle = col; ctx.globalAlpha = on ? 1 : .6; ctx.stroke(); ctx.globalAlpha = 1;
   if (on) {
@@ -788,8 +840,9 @@ function drawGoal(g, f, i) {
 }
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // The handle flips to the other side of the piece when it would leave the board.
+const round = p => BALLS[p.t] || p.t === 'hole';           // turning these changes nothing
 function handleOf(p) {
-  const HANDLE = Math.max(92, 92 * Math.min(1.25, .7 / scale));   // a little further out on small screens, clear of the piece
+  const HANDLE = Math.max(92, 92 * Math.min(1.25, .7 / scale)) + (CURVES[p.t] ? Math.max(0, CURVES[p.t].h - 66) : 0);   // a little further out on small screens, clear of the piece
   const at = s => ({ x: p.x + s * HANDLE * Math.cos(p.a * D), y: p.y + s * HANDLE * Math.sin(p.a * D), s });
   const h = at(1), inside = h.x > 12 && h.x < BW - 12 && h.y > 12 && h.y < BH + TRAY - 12;
   return drag && drag.rot ? at(drag.s) : inside ? h : at(-1);
@@ -827,7 +880,7 @@ function draw() {
   } else {
     ctx.globalCompositeOperation = 'lighter'; ctx.lineWidth = L.src.w ? Math.min(4, L.src.w / 14) : 1.6;
     for (const g of result.segs) {
-      const k = g.p * (L.src.w ? 15 : 7) * WAVES.length * 14;
+      const k = g.p * (L.src.fan ? 30 : L.src.w ? 15 : 7) * WAVES.length * 14;
       ctx.strokeStyle = `rgb(${waveRGB(g.w).map(v => Math.max(0, Math.min(255, v * k))).join()})`;
       ctx.beginPath(); ctx.moveTo(g.x1, g.y1); ctx.lineTo(g.x2, g.y2); ctx.stroke();
     }
@@ -843,7 +896,9 @@ function draw() {
   (L.fixed || []).forEach(p => { drawPiece(p); drawBolts(p); });
   pieces.forEach(p => drawPiece(p));
   if (polarLevel(L)) drawVibrations();
-  if (sel >= 0) {
+  if (sel >= 0 && round(pieces[sel])) {
+    const p = pieces[sel]; ctx.setLineDash([3, 5]); ctx.strokeStyle = '#8a8a8a'; ctx.lineWidth = 1.3; ctx.beginPath(); ctx.arc(p.x, p.y, (BALLS[p.t] || 3 * MASS) + 7, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+  } else if (sel >= 0) {
     const p = pieces[sel], h = handleOf(p);
     ctx.setLineDash([3, 5]); ctx.strokeStyle = '#8a8a8a'; ctx.lineWidth = 1.3;
     ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(h.x, h.y); ctx.stroke(); ctx.setLineDash([]);
@@ -856,8 +911,10 @@ function pick(m) {
   let best = -1, bd = Math.max(34, 24 / scale);
   pieces.forEach((p, i) => {
     const c = Math.cos(p.a * D), s = Math.sin(p.a * D), x = (m.x - p.x) * c + (m.y - p.y) * s, y = -(m.x - p.x) * s + (m.y - p.y) * c;
-    const d = ['prism', 'corner', 'rhomb'].includes(p.t) ? Math.hypot(x, y) - 34 : p.t === 'block' ? Math.hypot(Math.max(0, Math.abs(x) - 60), Math.max(0, Math.abs(y) - 35)) : p.t === 'lens' || p.t === 'spread' ? Math.hypot(x, Math.max(0, Math.abs(y) - (p.t === 'lens' ? LENS_H : DIV_H) / 2))
-      : Math.hypot(Math.max(0, Math.abs(x) - MIRROR / 2), y);
+    const gap = (w, h, v = y) => Math.hypot(Math.max(0, Math.abs(x) - w), Math.max(0, Math.abs(v) - h));     // distance to a box around the piece
+    const d = p.t === 'prism' || p.t === 'crown' ? Math.hypot(x, y) - 34 : BALLS[p.t] || p.t === 'hole' ? Math.hypot(x, y) - (BALLS[p.t] || 3 * MASS)
+      : p.t === 'wedge' ? gap(6, 55) : p.t === 'block' ? gap(60, 35) : p.t === 'spread' ? gap(0, DIV_H / 2) : LENSES[p.t] ? gap(0, LENSES[p.t][1] / 2)
+      : CURVES[p.t] ? gap(CURVES[p.t].h, 0, y - curveY(p.t, Math.max(-CURVES[p.t].h, Math.min(CURVES[p.t].h, x)))) : gap(MIRROR / 2, 0);
     if (d < bd) { bd = d; best = i; }
   });
   return best;
@@ -871,7 +928,7 @@ cv.addEventListener('pointerdown', e => {
     drag = { twist: spread(), a: pieces[sel].a }; cv.setPointerCapture(e.pointerId); return;
   }
   if (fingers.size > 1) return;
-  if (sel >= 0) {
+  if (sel >= 0 && !round(pieces[sel])) {
     const h = handleOf(pieces[sel]);
     if (Math.hypot(m.x - h.x, m.y - h.y) < Math.max(24, 24 / scale) && Math.hypot(m.x - h.x, m.y - h.y) < Math.hypot(m.x - pieces[sel].x, m.y - pieces[sel].y)) drag = { rot: true, s: h.s, off: pieces[sel].a - Math.atan2(m.y - pieces[sel].y, m.x - pieces[sel].x) / D };
   }
@@ -911,7 +968,7 @@ function glide(p, x, y, a) {
   if (start) requestAnimationFrame(step);
 }
 // Heavier pieces (glass weighs more than a thin mirror) take a little longer to get going and to stop.
-const massOf = p => ({ block: 2.2, prism: 2.6, corner: 2.2, rhomb: 2.2, quartz: 1.3, lens: 1.6, bowl: 1.2 })[p.t] || 1;
+const massOf = p => ({ block: 2.2, prism: 2.6, crown: 2, wedge: 1.8, ball: 2, drop: 2, hole: 4, lens: 1.6, strong: 1.6, weak: 1.4, bowl: 1.2, dish: 1.4, oval: 1.4 })[p.t] || 1;
 // Critically damped spring towards the pointer, moved in short steps so a fast pull cannot jump through a wall by accident.
 // Contact stops the part of the motion that runs into the obstacle, and the piece slides along it.
 function step(now) {
